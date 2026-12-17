@@ -134,16 +134,17 @@ function wcCell(r,i){
   if(opts.length===1&&c.includes(r.wc))return`<span title="${esc(S.wcName[r.wc]||'')}">${esc(r.wc)}</span>`;
   return`<select data-k="wc" data-i="${i}" aria-label="Work centre">${opts.map(w=>`<option value="${esc(w)}"${w===r.wc?' selected':''}>${esc(w)}${c.includes(w)?'':' (not routed)'}</option>`).join('')}</select>`;
 }
-function renderPlan(){
-  const ds=days(),info=cellInfo();
-  const head=`<thead><tr><th class="it" style="text-align:start">Item</th><th>Work centre</th><th>Priority</th>${ds.map(d=>`<th class="${isOff(d)?'off':''}">${DOW[parseD(d).getDay()]}<br>${d.slice(5).replace('-','/')}</th>`).join('')}<th>Total</th><th></th></tr></thead>`;
-  const body=S.rows.map((r,i)=>{let tot=0;
+function rowHtml(r,i,ds=days(),info=cellInfo()){let tot=0;
     const cells=ds.map((d,j)=>{const v=qn(r.q[d]);tot+=v;const c=info[d][i];
       return`<td class="q${isOff(d)?' off':''}${v?' has':''}${c?.nr?' nr':''}" title="${c?esc(c.no+'  ·  ends '+c.end+(c.nr?'  ·  no run rate':'')):''}"><input data-r="${i}" data-c="${j+1}" inputmode="numeric" value="${v||''}" aria-label="${esc((r.mat||'row '+(i+1))+' '+d)}"></td>`}).join('');
     return`<tr data-i="${i}"><td class="it"><input data-r="${i}" data-c="0" value="${esc(r.mat)}" list="matList" placeholder="item code" autocomplete="off" aria-label="Item code"><div class="ds">${esc(S.desc[r.mat]||'')}</div></td>
       <td class="wc">${wcCell(r,i)}</td>
       <td class="pr"><select data-k="pri" data-i="${i}" aria-label="Priority">${PRI.map(p=>`<option${p===r.pri?' selected':''}>${p}</option>`).join('')}</select></td>
-      ${cells}<td class="tot">${tot?tot.toLocaleString():''}</td><td class="x"><button data-del="${i}" aria-label="Delete row">✕</button></td></tr>`}).join('');
+      ${cells}<td class="tot">${tot?tot.toLocaleString():''}</td><td class="x"><button data-del="${i}" aria-label="Delete row">✕</button></td></tr>`}
+function renderPlan(){
+  const ds=days(),info=cellInfo();
+  const head=`<thead><tr><th class="it" style="text-align:start">Item</th><th>Work centre</th><th>Priority</th>${ds.map(d=>`<th class="${isOff(d)?'off':''}">${DOW[parseD(d).getDay()]}<br>${d.slice(5).replace('-','/')}</th>`).join('')}<th>Total</th><th></th></tr></thead>`;
+  const body=S.rows.map((r,i)=>rowHtml(r,i,ds,info)).join('');
   const foot=`<tfoot><tr><td class="it" style="text-align:start">Day total</td><td></td><td></td>${ds.map(d=>{const t=S.rows.reduce((a,r)=>a+(r.mat?qn(r.q[d]):0),0);return`<td class="${isOff(d)?'off':''}">${t?t.toLocaleString():''}</td>`}).join('')}<td>${S.rows.reduce((a,r)=>a+(r.mat?ds.reduce((b,d)=>b+qn(r.q[d]),0):0),0).toLocaleString()}</td><td></td></tr></tfoot>`;
   $('mx').innerHTML=head+`<tbody>${body}</tbody>`+foot;
   renderMatList();renderStatus();renderKpis(info);
@@ -180,7 +181,7 @@ $('mx').addEventListener('input',e=>{
 });
 $('mx').addEventListener('change',e=>{
   const t=e.target;
-  if(t.dataset.c==='0'){const i=+t.dataset.r,v=t.value;S.rows[i].mat='';setItem(i,v);const tr=rowEl(i);tr.querySelector('.ds').textContent=S.desc[S.rows[i].mat]||(S.rows[i].mat?'Unknown item':'');tr.cells[1].innerHTML=wcCell(S.rows[i],i);t.value=S.rows[i].mat;setDirty();softRefresh();return}
+  if(t.dataset.c==='0'){const i=+t.dataset.r,v=t.value;S.rows[i].mat='';setItem(i,v);if(S.rows[i].mat&&i===S.rows.length-1)addRow(false);const tr=rowEl(i);tr.querySelector('.ds').textContent=S.desc[S.rows[i].mat]||(S.rows[i].mat?'Unknown item':'');tr.cells[1].innerHTML=wcCell(S.rows[i],i);t.value=S.rows[i].mat;setDirty();softRefresh();return}
   if(t.dataset.k==='wc'){const r=S.rows[+t.dataset.i];r.wc=t.value;r.wcSet=true;setDirty();softRefresh();return}
   if(t.dataset.k==='pri'){S.rows[+t.dataset.i].pri=t.value;setDirty()}
 });
@@ -190,7 +191,7 @@ $('mx').addEventListener('keydown',e=>{
   const t=e.target;if(!t.dataset||t.dataset.r==null)return;
   const mv={ArrowDown:[1,0],Enter:[1,0],ArrowUp:[-1,0]}[e.key]||((e.key==='ArrowRight'&&t.selectionStart===t.value.length)?[0,1]:(e.key==='ArrowLeft'&&t.selectionStart===0)?[0,-1]:null);
   if(!mv)return;e.preventDefault();if(t.dataset.c==='0')t.dispatchEvent(new Event('change',{bubbles:true}));
-  let r=+t.dataset.r+mv[0],c=+t.dataset.c+mv[1];if(r>=S.rows.length){S.rows.push(newRow());renderPlan()}
+  let r=+t.dataset.r+mv[0],c=+t.dataset.c+mv[1];if(r>=S.rows.length)addRow(false);
   $('mx').querySelector(`input[data-r="${Math.max(0,r)}"][data-c="${Math.max(0,Math.min(days().length,c))}"]`)?.focus();
 });
 // paste a block from Excel into any cell
@@ -211,7 +212,9 @@ $('pasteAdd').onclick=()=>{
   let r0=S.rows.length;while(r0>0&&!S.rows[r0-1].mat&&!Object.values(S.rows[r0-1].q).some(qn))r0--;
   const n=applyGrid(g,r0,0);$('pasteMsg').textContent=`${n} row${n===1?'':'s'} added`;$('paste').value='';
 };
-$('add').onclick=()=>{for(let i=0;i<5;i++)S.rows.push(newRow());renderPlan();$('mx').querySelector(`input[data-r="${S.rows.length-5}"][data-c="0"]`)?.focus()};
+function addRow(focus=true){S.rows.push(newRow());const i=S.rows.length-1,tmp=document.createElement('tbody');tmp.innerHTML=rowHtml(S.rows[i],i);$('mx').tBodies[0].appendChild(tmp.firstElementChild);
+  if(focus)$('mx').querySelector(`input[data-r="${i}"][data-c="0"]`)?.focus()}
+$('add').onclick=()=>addRow(true);
 $('dropEmpty').onclick=()=>{S.rows=S.rows.filter(r=>r.mat);if(!S.rows.length)S.rows.push(newRow());renderPlan();setDirty()};
 $('revert').onclick=loadPlan;
 async function savePlan(){
