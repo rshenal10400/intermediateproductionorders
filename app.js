@@ -212,9 +212,16 @@ $('pasteAdd').onclick=()=>{
   let r0=S.rows.length;while(r0>0&&!S.rows[r0-1].mat&&!Object.values(S.rows[r0-1].q).some(qn))r0--;
   const n=applyGrid(g,r0,0);$('pasteMsg').textContent=`${n} row${n===1?'':'s'} added`;$('paste').value='';
 };
-function addRow(focus=true){S.rows.push(newRow());const i=S.rows.length-1,tmp=document.createElement('tbody');tmp.innerHTML=rowHtml(S.rows[i],i);$('mx').tBodies[0].appendChild(tmp.firstElementChild);
-  if(focus)$('mx').querySelector(`input[data-r="${i}"][data-c="0"]`)?.focus()}
-$('add').onclick=()=>addRow(true);
+function addRow(focus=true){
+  S.rows.push(newRow());const i=S.rows.length-1,tb=$('mx').tBodies[0];
+  if(tb){const tmp=document.createElement('tbody');tmp.innerHTML=rowHtml(S.rows[i],i);tb.appendChild(tmp.firstElementChild)}else renderPlan();
+  const inp=$('mx').querySelector(`input[data-r="${i}"][data-c="0"]`);if(!inp)return;
+  const tr=inp.closest('tr'),box=$('mxWrap');
+  // keep the new row clear of the pinned header and Day total bar
+  box.scrollTop=Math.max(0,tr.offsetTop-box.clientHeight/2);
+  if(focus){inp.focus({preventScroll:true});tr.classList.add('flash');setTimeout(()=>tr.classList.remove('flash'),1200)}
+}
+$('add').onclick=$('addTop').onclick=()=>addRow(true);
 $('dropEmpty').onclick=()=>{S.rows=S.rows.filter(r=>r.mat);if(!S.rows.length)S.rows.push(newRow());renderPlan();setDirty()};
 $('revert').onclick=loadPlan;
 async function savePlan(){

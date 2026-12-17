@@ -6,7 +6,7 @@
 <title>Intermediate production orders</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<script src="config.js"></script>
+<script src="config.js?v=4"></script>
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--pn:light-dark(#fff,#1f2327);--ink:light-dark(#0b0d0f,#eef1f3);--mu:light-dark(#56606a,#9aa4ad);--ln:light-dark(#b9c1c8,#30363c);--red:#e8251a;--off:light-dark(#eceff1,#26292d)}
 *{box-sizing:border-box;min-width:0}
@@ -106,6 +106,7 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
   <section class="panel">
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px"><h2 style="margin:0">Plan: items × dates</h2><span id="status"></span></div>
     <p class="small muted" style="margin:0 0 10px">Type an item code and the work centre is picked from the routing. Enter quantities under each date. You can paste a block from Excel into any cell: item codes in the first column, quantities across the dates. Hover over a quantity to see its order number and planned end. Red cells have no run rate.</p>
+    <div class="mxbar"><button id="addTop">+ Add row</button></div>
     <div class="mx" id="mxWrap"><table id="mx"></table></div>
     <div class="acts">
       <button id="add">+ Add row</button>
@@ -151,6 +152,8 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 #mx td.tot{font-size:13px;text-align:end;padding:2px 8px;font-variant-numeric:tabular-nums;font-weight:600}
 #mx td.x button{min-height:30px;padding:0 8px;border:0;background:transparent;color:var(--mu)}
 #mx input:focus{outline:2px solid var(--red);outline-offset:-2px}
+#mx tr.flash td{background:light-dark(#ffe9e7,#3a2422)}
+.mxbar{display:flex;justify-content:flex-end;margin:-4px 0 8px}
 </style>
 
 
@@ -222,6 +225,6 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 <div id="toast" role="status"></div>
 <footer class="wrap small muted" style="padding:20px 16px 40px">Master data: routing, BOM and work-centre master files in <code>data/</code>. No accounts needed.</footer>
 
-<script src="app.js"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
