@@ -41,7 +41,7 @@ function fbConfig(){const c=ls.get('fbcfg',null)||window.FIREBASE_CONFIG;return 
 
 // ================= state =================
 const S={cfg:{shiftStart:'07:30',hours:16,offDays:[0],holidays:[],eff:85},depts:[],ov:{},plans:{},
-  rout:{},extra:{},bom:null,desc:{},type:{},wcs:[],wcName:{},
+  rout:{},extra:{},mach:{},bom:null,desc:{},type:{},wcs:[],wcName:{},
   dept:ls.get('dept',''),date:iso(new Date()),ndays:ls.get('ndays',7),rows:[],rowsets:{},dirty:false,sug:[]};
 let store=null,deptsFromStore=false;
 
@@ -95,7 +95,12 @@ function routedWcInDept(mat,dep=curDept()){const r=S.rout[mat]||{};return(dep?.w
 const pid=(ds,dep)=>ds+'__'+dep;
 const days=()=>{const n=+S.ndays||7,o=[];for(let i=0;i<n;i++)o.push(addD(S.date,i));return o};
 const newRow=(mat='')=>({mat,wc:'',wcSet:false,pri:'Critical',fam:'N/A',ver:'VL01',type:'',q:{}});
-function routedWcs(mat,dep=curDept()){const r=S.rout[mat]||{};return(dep?.wcs||[]).filter(w=>r[w]!=null||S.ov[w]?.[mat]||S.extra[w]?.[mat])}
+// machines whose work-centre name lists the item, e.g. "CKD-A01-1138/39/2233" makes 299-1138, 299-1139, 299-2233
+function machineMap(){const m={};S.wcs.forEach(w=>{const g=String(w.name||'').match(/^CKD-A\d+-([\d\/]+)\s*$/i);if(!g)return;let prev='';
+  g[1].split('/').filter(Boolean).forEach(p=>{const full=p.length<prev.length?prev.slice(0,prev.length-p.length)+p:p;prev=full;(m['299-'+full]=m['299-'+full]||[]).push(w.id)})});return m}
+function routedWcs(mat,dep=curDept()){const ws=dep?.wcs||[],r=S.rout[mat]||{};
+  const mach=(S.mach[mat]||[]).filter(w=>ws.includes(w));
+  return[...new Set([...mach,...ws.filter(w=>r[w]!=null||S.ov[w]?.[mat]||S.extra[w]?.[mat])])]}
 function autoWc(row){if(!row.mat){row.wc='';return}const c=routedWcs(row.mat);if(!row.wcSet||!row.wc)row.wc=c[0]||'';}
 const qn=v=>{const n=+String(v??'').replace(/[, ]/g,'');return n>0?n:0};
 function loadPlan(){
@@ -128,11 +133,9 @@ function cellInfo(){ // {date:{rowIndex:{no,end,nr}}}
 }
 function wcCell(r,i){
   if(!r.mat)return'';
-  const c=routedWcs(r.mat),dep=curDept();
-  if(!r.wc&&!c.length)return`<select data-k="wc" data-i="${i}" aria-label="Work centre" style="border-color:var(--red)"><option value="">Not routed here</option>${(dep?.wcs||[]).map(w=>`<option value="${esc(w)}">${esc(w)}</option>`).join('')}</select>`;
-  const opts=[...new Set([r.wc,...c].filter(Boolean))];
-  if(opts.length===1&&c.includes(r.wc))return`<span title="${esc(S.wcName[r.wc]||'')}">${esc(r.wc)}</span>`;
-  return`<select data-k="wc" data-i="${i}" aria-label="Work centre">${opts.map(w=>`<option value="${esc(w)}"${w===r.wc?' selected':''}>${esc(w)}${c.includes(w)?'':' (not routed)'}</option>`).join('')}</select>`;
+  const c=routedWcs(r.mat),dep=curDept(),rest=(dep?.wcs||[]).filter(w=>!c.includes(w));
+  const o=w=>`<option value="${esc(w)}"${w===r.wc?' selected':''} title="${esc(S.wcName[w]||'')}">${esc(w)}${S.wcName[w]?' · '+esc(S.wcName[w]):''}</option>`;
+  return`<select data-k="wc" data-i="${i}" aria-label="Work centre"${r.wc?'':' style="border-color:var(--red)"'}>${r.wc?'':'<option value="">Pick work centre</option>'}${c.length?`<optgroup label="Makes this item">${c.map(o).join('')}</optgroup>`:''}${rest.length?`<optgroup label="Other work centres">${rest.map(o).join('')}</optgroup>`:''}</select>`;
 }
 function rowHtml(r,i,ds=days(),info=cellInfo()){let tot=0;
     const cells=ds.map((d,j)=>{const v=qn(r.q[d]);tot+=v;const c=info[d][i];
@@ -360,6 +363,7 @@ function renderRateWc(){const v=$('rWc').value||curDept()?.wcs?.[0]||allWcs()[0]
 function renderRateTable(){
   const w=$('rWc').value,f=$('rFind').value.trim().toLowerCase();
   const mats=new Set(Object.keys(ovDraft));for(const [m,r] of Object.entries(S.rout))if(r[w]!=null)mats.add(m);Object.keys(S.extra[w]||{}).forEach(m=>mats.add(m));
+  const typed=$('rFind').value.trim().toUpperCase();if(/^[0-9A-Z]{2,}-[0-9A-Z]+/.test(typed))mats.add(typed);
   const list=[...mats].filter(m=>!f||m.toLowerCase().includes(f)||(S.desc[m]||'').toLowerCase().includes(f)).sort();
   $('rCount').textContent=`${list.length} materials routed at ${w}${list.length>200?' · showing the first 200, use Find to narrow':''}`;
   $('rateT').tBodies[0].innerHTML=list.slice(0,200).map(m=>{const s=S.rout[m]?.[w];const e=mpc(w,m);
@@ -403,7 +407,7 @@ addEventListener('beforeunload',e=>{if(S.dirty){e.preventDefault();e.returnValue
 (async()=>{
   try{
     const [w,r,x,m]=await Promise.all(['workcentres','routings','extra_rates','materials'].map(f=>fetch(`data/${f}.json`).then(r=>{if(!r.ok)throw new Error(f+'.json '+r.status);return r.json()})));
-    S.wcs=w;w.forEach(c=>S.wcName[c.id]=c.name);S.rout=r;S.extra=x;S.desc=m.desc||{};S.type=m.type||{};
+    S.wcs=w;w.forEach(c=>S.wcName[c.id]=c.name);S.mach=machineMap();S.rout=r;S.extra=x;S.desc=m.desc||{};S.type=m.type||{};
   }catch(e){$('conn').textContent='Master data failed to load: '+e.message;return}
   S.depts=defaultDepts();
   const fc=fbConfig();

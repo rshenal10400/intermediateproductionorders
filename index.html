@@ -144,7 +144,7 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 #mx .it input{width:100%;min-height:32px;border:0;font-weight:600;padding:2px 4px;background:transparent}
 #mx .it .ds{font-size:11px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 4px}
 #mx .wc{font-size:12px;padding:2px 6px;white-space:nowrap;min-width:110px}
-#mx .wc select{min-height:30px;font-size:13px;padding:0 4px;max-width:140px}
+#mx .wc select{min-height:30px;font-size:13px;padding:0 4px;max-width:150px}
 #mx .pr select{min-height:30px;font-size:13px;border:0;background:transparent;padding:0 4px}
 #mx td.q input{width:84px;min-height:34px;border:0;text-align:end;padding:2px 6px;font-variant-numeric:tabular-nums;background:transparent}
 #mx td.q.nr input{color:var(--red);font-weight:700}
@@ -206,7 +206,7 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
   </section>
   <section class="panel">
     <h2>Run rates</h2>
-    <p class="small muted" style="margin:0 0 8px">From the routing master (operation 1, standard value in minutes per piece). Set an override in minutes per piece where the floor rate differs. Leave it blank to use the routing.</p>
+    <p class="small muted" style="margin:0 0 8px">From the routing master (operation 1, standard value in minutes per piece). Set an override in minutes per piece where the floor rate differs. Leave it blank to use the routing. To give a rate to an item that isn't routed here (for example a CKD item on an 11543V machine), type its code in Find.</p>
     <div class="bar1" style="padding-top:0">
       <label class="f">Work centre<select id="rWc"></select></label>
       <label class="f">Find material<input id="rFind" placeholder="code or description"></label>
@@ -225,6 +225,6 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 <div id="toast" role="status"></div>
 <footer class="wrap small muted" style="padding:20px 16px 40px">Master data: routing, BOM and work-centre master files in <code>data/</code>. No accounts needed.</footer>
 
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
