@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Intermediate production orders</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="config.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--pn:light-dark(#fff,#1f2327);--ink:light-dark(#0b0d0f,#eef1f3);--mu:light-dark(#56606a,#9aa4ad);--ln:light-dark(#b9c1c8,#30363c);--red:#e8251a;--off:light-dark(#eceff1,#26292d)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;line-height:1.05;margin:0}
+button,input,select{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;padding:0 16px;border:1px solid var(--ink);background:var(--pn);border-radius:4px;cursor:pointer;font-weight:600}
+button.pri{background:var(--ink);color:var(--bg)}
+button:disabled{opacity:.45;cursor:default}
+input,select{min-height:40px;padding:4px 8px;border:1px solid var(--ln);border-radius:4px;background:var(--pn)}
+:focus-visible{outline:3px solid var(--red);outline-offset:1px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th{font-size:13px;font-weight:600;color:var(--mu);text-align:start;padding:6px 8px;border-bottom:1px solid var(--ln);white-space:nowrap}
+td{padding:4px 8px;border-bottom:1px solid var(--ln);vertical-align:middle}
+.num{text-align:end;font-variant-numeric:tabular-nums}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+.muted{color:var(--mu)}.small{font-size:13px}
+.panel{background:var(--pn);border:1px solid var(--ln);padding:14px;margin-bottom:14px}
+.panel h2{font-size:20px;margin-bottom:10px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.bar1{display:flex;flex-wrap:wrap;gap:10px;align-items:end;padding:18px 0 12px}
+label.f{display:grid;gap:2px;font-size:13px;color:var(--mu)}
+textarea{width:100%;min-height:90px;font:14px/1.4 ui-monospace,monospace;padding:8px;border:1px solid var(--ln);border-radius:4px;background:var(--pn);color:var(--ink)}
+.del{min-height:36px;padding:0 10px;border-color:var(--ln)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips label{display:flex;gap:6px;align-items:center;padding:6px 10px;border:1px solid var(--ln);border-radius:4px;background:var(--pn);font-size:14px;min-height:40px}
+.chips input,.cb{min-height:0;width:18px;height:18px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mu)}.stack td:empty{display:none}}
+header{background:var(--ink);color:var(--bg)}
+header .wrap{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;padding-block:14px}
+header h1{font-size:clamp(22px,3.6vw,34px);flex:1 1 280px}
+header h1 span{color:var(--red)}
+nav{display:flex;gap:4px}
+nav button{background:transparent;color:var(--bg);border-color:transparent}
+nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
+#who{width:150px;background:transparent;color:var(--bg);border-color:#555}
+#conn{font-size:13px}
+#conn.local{color:#ffb4ae}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--ln);border:1px solid var(--ln);margin-bottom:14px}
+.kpis div{background:var(--pn);padding:10px 14px}
+.kpis b{display:block;font:700 28px/1.1 "Inter Tight",sans-serif}
+.kpis .warn b{color:var(--red)}
+#lines input{min-height:36px;width:100%}
+#lines .q{width:100px}
+#lines td.calc{font-size:13px;white-space:nowrap}
+#lines .ds{font-size:12px;color:var(--mu);max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nr{color:var(--red);font-weight:600}
+#status{font-size:13px;margin-left:auto;align-self:center}
+#status.dirty{color:var(--red);font-weight:600}
+#tl{min-width:640px;font-size:12px}
+#tl .hd,#tl .rw{display:grid;grid-template-columns:220px 1fr;align-items:center}
+#tl .days{display:grid}
+#tl .days span{padding:2px 0;text-align:center;border-left:1px solid var(--ln);color:var(--mu)}
+#tl .off{background:var(--off)}
+#tl .rw{border-top:1px solid var(--ln)}
+#tl .lb{padding:3px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tl .tr{position:relative;height:26px}
+#tl .bk{position:absolute;inset:0;display:grid}
+#tl .bk i{border-left:1px solid var(--ln)}
+#tl .b{position:absolute;top:7px;height:12px;background:var(--ink);border-radius:2px;min-width:3px}
+#tl .b.nr{background:var(--red)}
+#cov td,#cov th{text-align:center;font-size:13px;padding:4px}
+#cov td.y{background:var(--ink);color:var(--bg);font-weight:600}
+#prev td{font-size:13px;white-space:nowrap}
+#sugT td{font-size:14px}
+.banner{background:var(--red);color:#fff;padding:10px 16px;font-size:14px}
+.banner button{min-height:32px;margin-left:8px;border-color:#fff;background:transparent;color:#fff}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:4px;font-size:14px;display:none;z-index:9;max-width:90vw}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>Production orders <span>·</span> intermediate work centres</h1>
+  <nav role="tablist">
+    <button role="tab" data-v="plan" aria-selected="true">Plan</button>
+    <button role="tab" data-v="export" aria-selected="false">Export CSV</button>
+    <button role="tab" data-v="setup" aria-selected="false">Setup</button>
+  </nav>
+  <label class="small">Your name <input id="who" placeholder="optional" autocomplete="off"></label>
+  <span id="conn">Loading…</span>
+</div></header>
+<div id="localBanner" class="banner" hidden>Plans are saved on this computer only. Connect Firebase in Setup so every department saves to the same place. <button data-goto="setup">Open Setup</button></div>
+
+<main id="vPlan" class="wrap">
+  <div class="bar1">
+    <label class="f">Department<select id="dept"></select></label>
+    <label class="f">Plan date<input type="date" id="date"></label>
+    <button id="prevD" aria-label="Previous day">◀</button>
+    <button id="nextD" aria-label="Next day">▶</button>
+    <button id="today">Today</button>
+  </div>
+  <div class="kpis" id="kpis"></div>
+
+  <section class="panel">
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px"><h2 style="margin:0">Orders for this day</h2><span id="status"></span></div>
+    <div class="scroll"><table id="lines" class="stack">
+      <thead><tr><th>Work centre</th><th>Material</th><th class="num">Qty</th><th>Priority</th><th>Family</th><th>Version</th><th>Type</th><th>Order no.</th><th>Planned end</th><th></th></tr></thead>
+      <tbody></tbody></table></div>
+    <div class="acts">
+      <button id="add">+ Add line</button>
+      <button id="sugBtn">Suggest from FG plans</button>
+      <button id="copyPrev">Copy last saved day</button>
+      <button id="clear">Clear</button>
+      <button id="revert">Discard changes</button>
+      <button id="save" class="pri">Save plan</button>
+    </div>
+  </section>
+
+  <section class="panel" id="sugPanel" hidden>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px"><h2 style="margin:0">Suggested from finished-good plans</h2><span id="sugSum" class="small muted"></span></div>
+    <p class="small muted" style="margin:0 0 8px">Takes the plans other departments saved for this date, explodes them through the BOM (all levels, alternative 1) and lists the components routed at this department's work centres. Quantities are gross: stock is not netted off.</p>
+    <div class="scroll"><table id="sugT" class="stack"><thead><tr><th><input type="checkbox" class="cb" id="sugAll" aria-label="Select all" checked></th><th>Work centre</th><th>Material</th><th>Description</th><th class="num">Required</th><th>Used in</th></tr></thead><tbody></tbody></table></div>
+    <div class="acts"><button id="sugAdd" class="pri">Add selected to plan</button><button id="sugClose">Close</button></div>
+  </section>
+
+  <section class="panel">
+    <h2>Paste lines</h2>
+    <p class="small muted" style="margin:0 0 6px">One order per row: <b>Material, Qty</b> or <b>Work centre, Material, Qty</b>. Tabs from Excel or SAP work too. Without a work centre, the first of this department's work centres that the routing allows is used.</p>
+    <textarea id="paste" placeholder="1150043C	163-1072	11920&#10;187-1026, 4000"></textarea>
+    <div class="acts"><button id="pasteAdd">Add pasted lines</button><span id="pasteMsg" class="small muted" style="align-self:center"></span></div>
+  </section>
+
+  <section class="panel">
+    <h2>Timeline</h2>
+    <p class="small muted" style="margin:0 0 8px">Each bar runs from the shift start to the calculated end, counting working hours only. Shaded columns are off days; red bars have no run rate.</p>
+    <div class="scroll"><div id="tl"></div></div>
+  </section>
+</main>
+
+<main id="vExport" class="wrap" hidden>
+  <div class="bar1">
+    <label class="f">From<input type="date" id="exFrom"></label>
+    <label class="f">To<input type="date" id="exTo"></label>
+    <button id="exToday">Today only</button>
+    <button id="exWeek">Next 7 days</button>
+  </div>
+  <section class="panel"><h2>Departments</h2><div class="acts" style="margin:0 0 8px"><button id="exAllD">All</button><button id="exNoD">None</button></div><div class="chips" id="exDepts"></div></section>
+  <section class="panel">
+    <h2>Saved plans in this range</h2>
+    <p class="small muted" style="margin:0 0 8px">Order lines saved by each department for each day. A dot means nothing saved yet.</p>
+    <div class="scroll"><table id="cov"></table></div>
+  </section>
+  <section class="panel">
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px"><h2 style="margin:0">Production orders CSV</h2><span id="exSum" class="small muted"></span></div>
+    <div class="acts" style="margin:0 0 12px"><button id="exDl" class="pri">Download CSV</button><button id="exCopy">Copy CSV</button><span id="exMsg" class="small" style="align-self:center"></span></div>
+    <div class="scroll"><table id="prev"></table></div>
+  </section>
+</main>
+
+<main id="vSetup" class="wrap" hidden>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;padding-top:18px">
+    <section class="panel">
+      <h2>Shift calendar and efficiency</h2>
+      <label class="f">Shift start<input type="time" id="cStart"></label>
+      <label class="f">Working hours per day<input type="number" id="cHours" min="1" max="24" step="0.25"></label>
+      <label class="f">Efficiency applied to routing SMV (%)<input type="number" id="cEff" min="10" max="200" step="1"></label>
+      <div class="small muted" style="margin:8px 0 4px">Off days each week</div>
+      <div class="chips" id="cOff"></div>
+      <label class="f" style="margin-top:8px">Holidays (YYYY-MM-DD, comma separated)<input id="cHol" placeholder="2027-01-14, 2027-02-04"></label>
+      <p class="small muted">Run time per piece = routing SMV ÷ efficiency, unless an override is set below. An order dated on an off day starts at the next working shift.</p>
+      <div class="acts"><button id="cSave" class="pri">Save calendar</button></div>
+    </section>
+    <section class="panel">
+      <h2>Shared saving (Firebase)</h2>
+      <p class="small" id="fbState"></p>
+      <p class="small muted" style="margin:0 0 6px">Paste the web app config from Firebase console → Project settings → Your apps. It is kept in this browser. To connect every computer at once, put the same values in <b>config.js</b> in the repository.</p>
+      <textarea id="fbCfg" placeholder='{"apiKey":"…","authDomain":"…","projectId":"…","appId":"…"}'></textarea>
+      <div class="acts"><button id="fbSave" class="pri">Connect</button><button id="fbClear">Disconnect this browser</button><button id="fbPush">Copy local plans to Firebase</button></div>
+    </section>
+  </div>
+  <section class="panel">
+    <h2>Departments and their work centres</h2>
+    <p class="small muted" style="margin:0 0 8px">Each department sees only its own work centres on the Plan tab. The defaults come from the work-centre master, grouped by plant and responsible person.</p>
+    <div class="scroll"><table id="deptT" class="stack"><thead><tr><th>Department</th><th>Work centres (comma separated)</th><th></th></tr></thead><tbody></tbody></table></div>
+    <div class="acts"><button id="dAdd">+ Add department</button><button id="dReset">Reset to defaults</button><button id="dSave" class="pri">Save departments</button></div>
+  </section>
+  <section class="panel">
+    <h2>Run rates</h2>
+    <p class="small muted" style="margin:0 0 8px">From the routing master (operation 1, standard value in minutes per piece). Set an override in minutes per piece where the floor rate differs. Leave it blank to use the routing.</p>
+    <div class="bar1" style="padding-top:0">
+      <label class="f">Work centre<select id="rWc"></select></label>
+      <label class="f">Find material<input id="rFind" placeholder="code or description"></label>
+      <button id="rSave" class="pri">Save overrides</button>
+    </div>
+    <p id="rCount" class="small muted"></p>
+    <div class="scroll"><table id="rateT" class="stack"><thead><tr><th>Material</th><th>Description</th><th class="num">Routing SMV</th><th class="num">Override min/pc</th><th class="num">Pcs / hour</th></tr></thead><tbody></tbody></table></div>
+  </section>
+  <section class="panel">
+    <h2>Import an orders CSV</h2>
+    <p class="small muted" style="margin:0 0 8px">Loads a file in the same layout this page exports and saves its orders as department plans, replacing those departments' plans for the days in the file.</p>
+    <input type="file" id="ordFile" accept=".csv,text/csv">
+    <p id="ordMsg" class="small"></p>
+  </section>
+</main>
+<div id="toast" role="status"></div>
+<footer class="wrap small muted" style="padding:20px 16px 40px">Master data: routing, BOM and work-centre master files in <code>data/</code>. No accounts needed.</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

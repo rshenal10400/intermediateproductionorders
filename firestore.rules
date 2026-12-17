@@ -1,0 +1,11 @@
+rules_version = '2';
+// Open access with no accounts, limited to this app's collections.
+// Anyone who has the Firebase config can read and change these plans.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    match /ipo_config/{id}    { allow read, write: if true; }
+    match /ipo_depts/{id}     { allow read, write: if true; }
+    match /ipo_overrides/{id} { allow read, write: if true; }
+    match /ipo_plans/{id}     { allow read, write: if true; }
+  }
+}
