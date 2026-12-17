@@ -243,7 +243,7 @@ $('saveDl').onclick=async()=>{
   if(!await savePlan())return;const dep=curDept();
   const rows=days().flatMap(d=>orderRows(d,linesFor(d)));
   if(!rows.length)return toast('No quantities entered for these dates');
-  downloadCsv(rows,`Production Orders - ${dep.name.replace(/[^\w .-]+/g,' ').replace(/\s+/g,' ').trim()} - ${days()[0]} to ${days().at(-1)}.csv`);
+  downloadCsv(rows,`Production Orders - ${days()[0]}.csv`);
 };
 let armed=0;
 function guard(){if(!S.dirty)return true;if(Date.now()-armed<5000){armed=0;return true}armed=Date.now();toast('Unsaved changes. Save, or repeat within 5 s to discard them.');return false}
@@ -314,7 +314,7 @@ $('exFrom').onchange=$('exTo').onchange=()=>setRange($('exFrom').value,$('exTo')
 $('exToday').onclick=()=>{const t=iso(new Date());setRange(t,t)};
 $('exWeek').onclick=()=>{const t=iso(new Date());setRange(t,addD(t,6))};
 function downloadCsv(rows,name){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csvText(rows)],{type:'text/csv'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
-$('exDl').onclick=()=>{const f=$('exFrom').value,t=$('exTo').value,name=`Production Orders - ${f}${t!==f?' to '+t:''}.csv`;downloadCsv(S.exRows||[],name);$('exMsg').textContent='Downloaded '+name};
+$('exDl').onclick=()=>{const f=$('exFrom').value,t=$('exTo').value,name=`Production Orders - ${f}.csv`;downloadCsv(S.exRows||[],name);$('exMsg').textContent='Downloaded '+name};
 $('exCopy').onclick=async()=>{try{await navigator.clipboard.writeText(csvText(S.exRows||[]));$('exMsg').textContent='CSV copied'}catch(e){$('exMsg').textContent='Copy was blocked by the browser'}};
 
 // ================= setup =================
