@@ -98,9 +98,13 @@ const newRow=(mat='')=>({mat,wc:'',wcSet:false,pri:'Critical',fam:'N/A',ver:'VL0
 // machines whose work-centre name lists the item, e.g. "CKD-A01-1138/39/2233" makes 299-1138, 299-1139, 299-2233
 function machineMap(){const m={};S.wcs.forEach(w=>{const g=String(w.name||'').match(/^CKD-A\d+-([\d\/]+)\s*$/i);if(!g)return;let prev='';
   g[1].split('/').filter(Boolean).forEach(p=>{const full=p.length<prev.length?prev.slice(0,prev.length-p.length)+p:p;prev=full;(m['299-'+full]=m['299-'+full]||[]).push(w.id)})});return m}
-function routedWcs(mat,dep=curDept()){const ws=dep?.wcs||[],r=S.rout[mat]||{};
-  const mach=(S.mach[mat]||[]).filter(w=>ws.includes(w));
-  return[...new Set([...mach,...ws.filter(w=>r[w]!=null||S.ov[w]?.[mat]||S.extra[w]?.[mat])])]}
+function routedWcs(mat,dep=curDept()){ // work centres that make the item: machine named for it, then routing (this department first)
+  const ws=dep?.wcs||[],r=S.rout[mat]||{},ov=w=>S.ov[w]?.[mat]||S.extra[w]?.[mat];
+  const mach=S.mach[mat]||[],inDept=ws.filter(w=>r[w]!=null||ov(w)),anyWc=Object.keys(r);
+  Object.keys(S.ov).concat(Object.keys(S.extra)).forEach(w=>{if(ov(w))anyWc.push(w)});
+  const all=[...new Set([...mach.filter(w=>ws.includes(w)),...inDept,...mach,...anyWc])];
+  return all;
+}
 function autoWc(row){if(!row.mat){row.wc='';return}const c=routedWcs(row.mat);if(!row.wcSet||!row.wc)row.wc=c[0]||'';}
 const qn=v=>{const n=+String(v??'').replace(/[, ]/g,'');return n>0?n:0};
 function loadPlan(){
@@ -133,9 +137,12 @@ function cellInfo(){ // {date:{rowIndex:{no,end,nr}}}
 }
 function wcCell(r,i){
   if(!r.mat)return'';
-  const c=routedWcs(r.mat),dep=curDept(),rest=(dep?.wcs||[]).filter(w=>!c.includes(w));
-  const o=w=>`<option value="${esc(w)}"${w===r.wc?' selected':''} title="${esc(S.wcName[w]||'')}">${esc(w)}${S.wcName[w]?' · '+esc(S.wcName[w]):''}</option>`;
-  return`<select data-k="wc" data-i="${i}" aria-label="Work centre"${r.wc?'':' style="border-color:var(--red)"'}>${r.wc?'':'<option value="">Pick work centre</option>'}${c.length?`<optgroup label="Makes this item">${c.map(o).join('')}</optgroup>`:''}${rest.length?`<optgroup label="Other work centres">${rest.map(o).join('')}</optgroup>`:''}</select>`;
+  const c=routedWcs(r.mat),dep=curDept(),mine=(dep?.wcs||[]).filter(w=>!c.includes(w)),rest=S.wcs.map(w=>w.id).filter((w,k,a)=>a.indexOf(w)===k&&!c.includes(w)&&!mine.includes(w));
+  if(r.wc&&!c.includes(r.wc)&&!mine.includes(r.wc)&&!rest.includes(r.wc))rest.unshift(r.wc);
+  const o=w=>`<option value="${esc(w)}"${w===r.wc?' selected':''}>${esc(w)}${S.wcName[w]?' · '+esc(S.wcName[w]):''}</option>`;
+  const g=(l,a)=>a.length?`<optgroup label="${l}">${a.map(o).join('')}</optgroup>`:'';
+  const outside=r.wc&&dep&&!(dep.wcs||[]).includes(r.wc);
+  return`<select data-k="wc" data-i="${i}" aria-label="Work centre" title="${esc(S.wcName[r.wc]||'')}${outside?' (not in this department)':''}"${r.wc?'':' style="border-color:var(--red)"'}>${r.wc?'':'<option value="">Pick work centre</option>'}${g('Makes this item (routing)',c)}${g('This department',mine)}${g('All work centres',rest)}</select>${outside?'<div class="small muted">other dept</div>':''}`;
 }
 function rowHtml(r,i,ds=days(),info=cellInfo()){let tot=0;
     const cells=ds.map((d,j)=>{const v=qn(r.q[d]);tot+=v;const c=info[d][i];

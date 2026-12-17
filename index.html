@@ -105,7 +105,7 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 
   <section class="panel">
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px"><h2 style="margin:0">Plan: items × dates</h2><span id="status"></span></div>
-    <p class="small muted" style="margin:0 0 10px">Type an item code and the work centre is picked from the routing. Enter quantities under each date. You can paste a block from Excel into any cell: item codes in the first column, quantities across the dates. Hover over a quantity to see its order number and planned end. Red cells have no run rate.</p>
+    <p class="small muted" style="margin:0 0 10px">Type an item code and the work centre is filled in from the routing; change it with the dropdown if needed. Enter quantities under each date. You can paste a block from Excel into any cell: item codes in the first column, quantities across the dates. Hover over a quantity to see its order number and planned end. Red cells have no run rate.</p>
     <div class="mxbar"><button id="addTop">+ Add row</button></div>
     <div class="mx" id="mxWrap"><table id="mx"></table></div>
     <div class="acts">
@@ -225,6 +225,6 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 <div id="toast" role="status"></div>
 <footer class="wrap small muted" style="padding:20px 16px 40px">Master data: routing, BOM and work-centre master files in <code>data/</code>. No accounts needed.</footer>
 
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
