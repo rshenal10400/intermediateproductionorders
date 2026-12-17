@@ -14,7 +14,7 @@ const ls={get(k,d){try{const v=localStorage.getItem('ipo.'+k);return v==null?d:J
 function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',3500)}
 
 // ================= storage: Firebase Firestore, or this browser =================
-const COLLS=['config','depts','overrides','plans'];
+const COLLS=['config','depts','overrides','plans','rowsets'];
 function localStore(){
   const subs={};
   const read=c=>ls.get('db.'+c,{});
@@ -42,7 +42,7 @@ function fbConfig(){const c=ls.get('fbcfg',null)||window.FIREBASE_CONFIG;return 
 // ================= state =================
 const S={cfg:{shiftStart:'07:30',hours:16,offDays:[0],holidays:[],eff:85},depts:[],ov:{},plans:{},
   rout:{},extra:{},bom:null,desc:{},type:{},wcs:[],wcName:{},
-  dept:ls.get('dept',''),date:iso(new Date()),lines:[],dirty:false,sug:[]};
+  dept:ls.get('dept',''),date:iso(new Date()),ndays:ls.get('ndays',7),rows:[],rowsets:{},dirty:false,sug:[]};
 let store=null,deptsFromStore=false;
 
 // ================= scheduling =================
@@ -91,133 +91,184 @@ function renderDeptSelect(){
 }
 function routedWcInDept(mat,dep=curDept()){const r=S.rout[mat]||{};return(dep?.wcs||[]).find(w=>r[w]!=null||S.ov[w]?.[mat]||S.extra[w]?.[mat])||''}
 
-// ================= plan editor =================
+// ================= plan matrix =================
 const pid=(ds,dep)=>ds+'__'+dep;
-function loadPlan(){const p=S.plans[pid(S.date,S.dept)];S.lines=p?structuredClone(p.lines||[]):[];S.dirty=false;closeSug();renderPlan()}
-function setDirty(){S.dirty=true;renderStatus();renderKpis();renderTimeline()}
+const days=()=>{const n=+S.ndays||7,o=[];for(let i=0;i<n;i++)o.push(addD(S.date,i));return o};
+const newRow=(mat='')=>({mat,wc:'',wcSet:false,pri:'Critical',fam:'N/A',ver:'VL01',type:'',q:{}});
+function routedWcs(mat,dep=curDept()){const r=S.rout[mat]||{};return(dep?.wcs||[]).filter(w=>r[w]!=null||S.ov[w]?.[mat]||S.extra[w]?.[mat])}
+function autoWc(row){if(!row.mat){row.wc='';return}const c=routedWcs(row.mat);if(!row.wcSet||!row.wc)row.wc=c[0]||'';}
+const qn=v=>{const n=+String(v??'').replace(/[, ]/g,'');return n>0?n:0};
+function loadPlan(){
+  const dep=curDept();S.rows=[];if(!dep){renderPlan();return}
+  const key=r=>r.mat+'|'+r.wc,map=new Map();
+  (S.rowsets[dep.id]?.rows||[]).forEach(r=>{const x={...newRow(r.mat),...r,q:{},wcSet:!!r.wcSet};autoWc(x);if(!map.has(key(x)))map.set(key(x),x)});
+  days().forEach(d=>(S.plans[pid(d,dep.id)]?.lines||[]).forEach(l=>{const k=l.mat+'|'+l.wc;let x=map.get(k);
+    if(!x){x={...newRow(l.mat),wc:l.wc,wcSet:true,pri:l.pri||'Critical',fam:l.fam||'N/A',ver:l.ver||'VL01',type:l.type||''};map.set(k,x)}
+    x.q[d]=(x.q[d]||0)+(+l.qty)}));
+  S.rows=[...map.values()];
+  for(let i=0;i<3||S.rows.length<8;i++)S.rows.push(newRow());
+  S.dirty=false;closeSug();renderPlan();
+}
+function setDirty(){S.dirty=true;renderStatus()}
 function renderStatus(){
-  const p=S.plans[pid(S.date,S.dept)],e=$('status');e.className=S.dirty?'dirty':'';
-  e.textContent=S.dirty?'Unsaved changes':p?`Saved ${p.savedAt?new Date(p.savedAt).toLocaleString():''}${p.savedBy?' by '+p.savedBy:''}`:'No plan saved for this day yet';
+  const dep=curDept(),ds=days(),saved=ds.map(d=>S.plans[pid(d,dep?.id)]).filter(Boolean);
+  const last=saved.sort((a,b)=>(b.savedAt||0)-(a.savedAt||0))[0],e=$('status');
+  e.className=S.dirty?'dirty':'';
+  e.textContent=S.dirty?'Unsaved changes':last?`${saved.length} of ${ds.length} days saved · last ${new Date(last.savedAt).toLocaleString()}${last.savedBy?' by '+last.savedBy:''}`:'Nothing saved for these dates yet';
   $('revert').disabled=!S.dirty;
 }
-function renderKpis(){
-  const v=S.lines.filter(validL),nr=v.filter(l=>!mpc(l.wc,l.mat)).length;
-  let last='';v.forEach(l=>{const s=schedule(S.date,l.wc,l.mat,+l.qty),k=s.end+' '+s.endT;if(k>last)last=k});
-  $('kpis').innerHTML=[['Orders',v.length],['Work centres',new Set(v.map(l=>l.wc)).size],['Total qty',v.reduce((a,l)=>a+ +l.qty,0).toLocaleString()],
-    ['Latest end',last?last.slice(5).replace('-','/'):'–'],[nr?'Without run rate':'Run rates',nr||'All found',nr?'warn':'']]
-    .map(([k,n,c])=>`<div class="${c||''}"><span class="small muted">${k}</span><b>${esc(n)}</b></div>`).join('');
+// lines for one date, in row order
+const linesFor=d=>S.rows.filter(r=>r.mat&&r.wc&&qn(r.q[d])).map(r=>({wc:r.wc,mat:r.mat,qty:qn(r.q[d]),pri:r.pri,fam:r.fam||'N/A',ver:r.ver||'VL01',type:r.type||''}));
+function cellInfo(){ // {date:{rowIndex:{no,end,nr}}}
+  const out={};days().forEach(d=>{out[d]={};const seq={};
+    S.rows.map((r,i)=>({r,i})).filter(x=>x.r.mat&&x.r.wc&&qn(x.r.q[d])).sort((a,b)=>a.r.wc<b.r.wc?-1:a.r.wc>b.r.wc?1:a.i-b.i)
+      .forEach(({r,i})=>{seq[r.wc]=(seq[r.wc]||0)+1;const s=schedule(d,r.wc,r.mat,qn(r.q[d]));
+        out[d][i]={no:`${r.wc}-${yymmdd(d)}-${String(seq[r.wc]).padStart(3,'0')}`,end:`${s.end} ${s.endT}`,nr:!s.m}})});
+  return out;
 }
-function wcOptions(sel){const list=[...(curDept()?.wcs||[])];if(sel&&!list.includes(sel))list.unshift(sel);return list.map(w=>`<option value="${esc(w)}"${w===sel?' selected':''}>${esc(w)}${S.wcName[w]?' · '+esc(S.wcName[w]):''}</option>`).join('')}
-function nosFor(){const out=[],seq={};sortIdx(S.lines).forEach(({l,i})=>{seq[l.wc]=(seq[l.wc]||0)+1;out[i]=`${l.wc}-${yymmdd(S.date)}-${String(seq[l.wc]).padStart(3,'0')}`});return out}
-function calcCells(l,no){
-  if(!validL(l))return['',''];
-  const s=schedule(S.date,l.wc,l.mat,+l.qty),t=`${s.end.slice(5)} ${s.endT}`;
-  return[no,s.m?esc(t):`<span class="nr">no rate · ${esc(t)}</span>`];
+function wcCell(r,i){
+  if(!r.mat)return'';
+  const c=routedWcs(r.mat),dep=curDept();
+  if(!r.wc&&!c.length)return`<select data-k="wc" data-i="${i}" aria-label="Work centre" style="border-color:var(--red)"><option value="">Not routed here</option>${(dep?.wcs||[]).map(w=>`<option value="${esc(w)}">${esc(w)}</option>`).join('')}</select>`;
+  const opts=[...new Set([r.wc,...c].filter(Boolean))];
+  if(opts.length===1&&c.includes(r.wc))return`<span title="${esc(S.wcName[r.wc]||'')}">${esc(r.wc)}</span>`;
+  return`<select data-k="wc" data-i="${i}" aria-label="Work centre">${opts.map(w=>`<option value="${esc(w)}"${w===r.wc?' selected':''}>${esc(w)}${c.includes(w)?'':' (not routed)'}</option>`).join('')}</select>`;
 }
 function renderPlan(){
-  const nos=nosFor();
-  $('lines').tBodies[0].innerHTML=S.lines.map((l,i)=>{const [no,end]=calcCells(l,nos[i]);return`<tr data-i="${i}">
-    <td><select data-k="wc" aria-label="Work centre" style="max-width:220px">${wcOptions(l.wc)}</select></td>
-    <td><input data-k="mat" value="${esc(l.mat)}" list="matList" aria-label="Material" autocomplete="off" style="width:130px"><div class="ds" data-c="ds">${esc(S.desc[l.mat]||'')}</div></td>
-    <td><input data-k="qty" class="q num" type="number" min="0" step="1" value="${esc(l.qty)}" aria-label="Quantity"></td>
-    <td><select data-k="pri" aria-label="Priority">${PRI.map(p=>`<option${p===(l.pri||'Critical')?' selected':''}>${p}</option>`).join('')}</select></td>
-    <td><input data-k="fam" value="${esc(l.fam??'N/A')}" aria-label="Material family" style="width:80px"></td>
-    <td><input data-k="ver" value="${esc(l.ver??'VL01')}" aria-label="Version" style="width:72px"></td>
-    <td><input data-k="type" value="${esc(l.type??'')}" aria-label="Type" style="width:64px"></td>
-    <td class="calc" data-c="no">${esc(no)}</td><td class="calc" data-c="end">${end}</td>
-    <td><button class="del" data-del="${i}" aria-label="Delete line">✕</button></td></tr>`}).join('')||`<tr><td colspan="10" class="muted">No orders yet. Add a line, paste lines, suggest from FG plans, or copy the last saved day.</td></tr>`;
-  renderMatList();renderStatus();renderKpis();renderTimeline();
+  const ds=days(),info=cellInfo();
+  const head=`<thead><tr><th class="it" style="text-align:start">Item</th><th>Work centre</th><th>Priority</th>${ds.map(d=>`<th class="${isOff(d)?'off':''}">${DOW[parseD(d).getDay()]}<br>${d.slice(5).replace('-','/')}</th>`).join('')}<th>Total</th><th></th></tr></thead>`;
+  const body=S.rows.map((r,i)=>{let tot=0;
+    const cells=ds.map((d,j)=>{const v=qn(r.q[d]);tot+=v;const c=info[d][i];
+      return`<td class="q${isOff(d)?' off':''}${v?' has':''}${c?.nr?' nr':''}" title="${c?esc(c.no+'  ·  ends '+c.end+(c.nr?'  ·  no run rate':'')):''}"><input data-r="${i}" data-c="${j+1}" inputmode="numeric" value="${v||''}" aria-label="${esc((r.mat||'row '+(i+1))+' '+d)}"></td>`}).join('');
+    return`<tr data-i="${i}"><td class="it"><input data-r="${i}" data-c="0" value="${esc(r.mat)}" list="matList" placeholder="item code" autocomplete="off" aria-label="Item code"><div class="ds">${esc(S.desc[r.mat]||'')}</div></td>
+      <td class="wc">${wcCell(r,i)}</td>
+      <td class="pr"><select data-k="pri" data-i="${i}" aria-label="Priority">${PRI.map(p=>`<option${p===r.pri?' selected':''}>${p}</option>`).join('')}</select></td>
+      ${cells}<td class="tot">${tot?tot.toLocaleString():''}</td><td class="x"><button data-del="${i}" aria-label="Delete row">✕</button></td></tr>`}).join('');
+  const foot=`<tfoot><tr><td class="it" style="text-align:start">Day total</td><td></td><td></td>${ds.map(d=>{const t=S.rows.reduce((a,r)=>a+(r.mat?qn(r.q[d]):0),0);return`<td class="${isOff(d)?'off':''}">${t?t.toLocaleString():''}</td>`}).join('')}<td>${S.rows.reduce((a,r)=>a+(r.mat?ds.reduce((b,d)=>b+qn(r.q[d]),0):0),0).toLocaleString()}</td><td></td></tr></tfoot>`;
+  $('mx').innerHTML=head+`<tbody>${body}</tbody>`+foot;
+  renderMatList();renderStatus();renderKpis(info);
 }
-function refreshCalcs(){const nos=nosFor();[...$('lines').tBodies[0].rows].forEach(tr=>{const i=+tr.dataset.i;if(isNaN(i))return;const [no,end]=calcCells(S.lines[i],nos[i]);tr.querySelector('[data-c=no]').textContent=no;tr.querySelector('[data-c=end]').innerHTML=end})}
+function renderKpis(info=cellInfo()){
+  const all=Object.values(info).flatMap(o=>Object.values(o));let last='';all.forEach(c=>{if(c.end>last)last=c.end});
+  const items=S.rows.filter(r=>r.mat).length,unr=S.rows.filter(r=>r.mat&&!r.wc).length,nr=all.filter(c=>c.nr).length;
+  const tq=S.rows.reduce((a,r)=>a+(r.mat?days().reduce((b,d)=>b+qn(r.q[d]),0):0),0);
+  $('kpis').innerHTML=[['Items',items],['Orders',all.length],['Total qty',tq.toLocaleString()],['Latest end',last?last.slice(5).replace('-','/'):'–'],
+    [unr?'Items with no work centre':(nr?'Orders without run rate':'Run rates'),unr||nr||'All found',(unr||nr)?'warn':'']]
+    .map(([k,n,c])=>`<div class="${c||''}"><span class="small muted">${k}</span><b>${esc(n)}</b></div>`).join('');
+}
+// light refresh after a quantity edit: titles, classes, totals
+let refT=0;function softRefresh(){clearTimeout(refT);refT=setTimeout(()=>{
+  const ds=days(),info=cellInfo(),tb=$('mx').tBodies[0];
+  [...tb.rows].forEach(tr=>{const i=+tr.dataset.i,r=S.rows[i];let tot=0;
+    ds.forEach((d,j)=>{const td=tr.cells[3+j],v=qn(r.q[d]),c=info[d][i];tot+=v;td.classList.toggle('has',!!v);td.classList.toggle('nr',!!c?.nr);td.title=c?c.no+'  ·  ends '+c.end+(c.nr?'  ·  no run rate':''):''});
+    tr.cells[3+ds.length].textContent=tot?tot.toLocaleString():''});
+  const f=$('mx').tFoot.rows[0];ds.forEach((d,j)=>{const t=S.rows.reduce((a,r)=>a+(r.mat?qn(r.q[d]):0),0);f.cells[3+j].textContent=t?t.toLocaleString():''});
+  f.cells[3+ds.length].textContent=S.rows.reduce((a,r)=>a+(r.mat?ds.reduce((b,d)=>b+qn(r.q[d]),0):0),0).toLocaleString();
+  renderKpis(info)},120)}
 function renderMatList(){
   let dl=$('matList');if(!dl){dl=document.createElement('datalist');dl.id='matList';document.body.appendChild(dl)}
   const ws=new Set(curDept()?.wcs||[]),out=[];
   for(const [m,r] of Object.entries(S.rout)){for(const w in r)if(ws.has(w)){out.push(m);break}if(out.length>=4000)break}
   dl.innerHTML=out.sort().map(k=>`<option value="${esc(k)}">${esc(S.desc[k]||'')}</option>`).join('');
 }
-$('lines').addEventListener('input',e=>{
-  const tr=e.target.closest('tr'),k=e.target.dataset.k;if(!tr||!k)return;
-  const l=S.lines[+tr.dataset.i];l[k]=e.target.value.trim();
-  if(k==='mat'){tr.querySelector('[data-c=ds]').textContent=S.desc[l.mat]||'';if(l.mat&&!mpc(l.wc,l.mat)){const w=routedWcInDept(l.mat);if(w){l.wc=w;tr.querySelector('[data-k=wc]').innerHTML=wcOptions(w)}}}
-  refreshCalcs();setDirty();
+function setItem(i,mat){const r=S.rows[i];mat=mat.trim().toUpperCase();if(r.mat===mat)return false;r.mat=mat;r.wcSet=false;autoWc(r);const j=S.rows.findIndex((x,k)=>k!==i&&x.mat===mat&&mat);if(j>=0)toast(`${mat} is already in row ${j+1}. Both rows will become separate orders.`);return true}
+function rowEl(i){return $('mx').tBodies[0].rows[i]}
+$('mx').addEventListener('input',e=>{
+  const t=e.target;
+  if(t.dataset.c==='0'){const i=+t.dataset.r;S.rows[i].mat=t.value.trim().toUpperCase();setDirty();return}
+  if(t.dataset.c){const i=+t.dataset.r,d=days()[+t.dataset.c-1];S.rows[i].q[d]=qn(t.value);setDirty();softRefresh();return}
 });
-$('lines').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(!b)return;S.lines.splice(+b.dataset.del,1);renderPlan();setDirty()});
-const blank=()=>({wc:curDept()?.wcs?.[0]||'',mat:'',qty:'',pri:'Critical',fam:'N/A',ver:'VL01',type:''});
-$('add').onclick=()=>{S.lines.push(blank());renderPlan();setDirty();$('lines').tBodies[0].lastElementChild?.querySelector('[data-k=mat]')?.focus()};
-$('clear').onclick=()=>{if(!S.lines.length)return;S.lines=[];renderPlan();setDirty()};
-$('revert').onclick=loadPlan;
-$('copyPrev').onclick=()=>{
-  const me=pid(S.date,S.dept),ks=Object.keys(S.plans).filter(k=>k.endsWith('__'+S.dept)&&k<me&&(S.plans[k].lines||[]).length).sort();
-  if(!ks.length)return toast('No earlier saved plan for this department');
-  const p=S.plans[ks.at(-1)];S.lines=structuredClone(p.lines);renderPlan();setDirty();toast(`Copied ${p.lines.length} lines from ${p.date}`);
-};
-const splitRow=r=>(r.includes('\t')?r.split('\t'):r.split(/[,;]/)).map(x=>x.trim());
+$('mx').addEventListener('change',e=>{
+  const t=e.target;
+  if(t.dataset.c==='0'){const i=+t.dataset.r,v=t.value;S.rows[i].mat='';setItem(i,v);const tr=rowEl(i);tr.querySelector('.ds').textContent=S.desc[S.rows[i].mat]||(S.rows[i].mat?'Unknown item':'');tr.cells[1].innerHTML=wcCell(S.rows[i],i);t.value=S.rows[i].mat;setDirty();softRefresh();return}
+  if(t.dataset.k==='wc'){const r=S.rows[+t.dataset.i];r.wc=t.value;r.wcSet=true;setDirty();softRefresh();return}
+  if(t.dataset.k==='pri'){S.rows[+t.dataset.i].pri=t.value;setDirty()}
+});
+$('mx').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(!b)return;S.rows.splice(+b.dataset.del,1);if(!S.rows.length)S.rows.push(newRow());renderPlan();setDirty()});
+// keyboard: Enter / arrows move between cells
+$('mx').addEventListener('keydown',e=>{
+  const t=e.target;if(!t.dataset||t.dataset.r==null)return;
+  const mv={ArrowDown:[1,0],Enter:[1,0],ArrowUp:[-1,0]}[e.key]||((e.key==='ArrowRight'&&t.selectionStart===t.value.length)?[0,1]:(e.key==='ArrowLeft'&&t.selectionStart===0)?[0,-1]:null);
+  if(!mv)return;e.preventDefault();if(t.dataset.c==='0')t.dispatchEvent(new Event('change',{bubbles:true}));
+  let r=+t.dataset.r+mv[0],c=+t.dataset.c+mv[1];if(r>=S.rows.length){S.rows.push(newRow());renderPlan()}
+  $('mx').querySelector(`input[data-r="${Math.max(0,r)}"][data-c="${Math.max(0,Math.min(days().length,c))}"]`)?.focus();
+});
+// paste a block from Excel into any cell
+function splitLines(txt){return txt.replace(/\r/g,'').split('\n').filter((l,i,a)=>l.trim()||i<a.length-1).map(l=>l.includes('\t')?l.split('\t'):l.split(/[,;]/))}
+function applyGrid(grid,r0,c0){
+  const ds=days();let n=0;
+  grid.forEach((cols,i)=>{const ri=r0+i;while(S.rows.length<=ri)S.rows.push(newRow());
+    cols.forEach((v,j)=>{const c=c0+j;if(c===0){if(v.trim())setItem(ri,v)}else if(c<=ds.length){S.rows[ri].q[ds[c-1]]=qn(v)}});n++});
+  renderPlan();setDirty();return n;
+}
+$('mx').addEventListener('paste',e=>{
+  const t=e.target;if(t.dataset?.r==null)return;const txt=e.clipboardData?.getData('text')||'';
+  if(!/[\t\n]/.test(txt.trim()))return;e.preventDefault();
+  applyGrid(splitLines(txt),+t.dataset.r,+t.dataset.c);
+});
 $('pasteAdd').onclick=()=>{
-  const d=curDept();let n=0,skip=0;
-  $('paste').value.split(/\r?\n/).map(r=>r.trim()).filter(Boolean).forEach(r=>{
-    const c=splitRow(r);let wc='',mat,qty;
-    if(c.length>=3&&/^[0-9A-Z]{8}$/i.test(c[0]))[wc,mat,qty]=c;else[mat,qty]=c;
-    qty=String(qty||'').replace(/[, ]/g,'');
-    if(!mat||!(+qty>0)){skip++;return}
-    wc=(wc||routedWcInDept(mat)||d?.wcs?.[0]||'').toUpperCase();
-    S.lines.push({wc,mat,qty:String(+qty),pri:'Critical',fam:'N/A',ver:'VL01',type:''});n++;
-  });
-  $('pasteMsg').textContent=`${n} line${n===1?'':'s'} added`+(skip?`, ${skip} skipped (no material or qty)`:'');
-  if(n){$('paste').value='';renderPlan();setDirty()}
+  const g=splitLines($('paste').value).filter(c=>c[0]?.trim());if(!g.length)return;
+  let r0=S.rows.length;while(r0>0&&!S.rows[r0-1].mat&&!Object.values(S.rows[r0-1].q).some(qn))r0--;
+  const n=applyGrid(g,r0,0);$('pasteMsg').textContent=`${n} row${n===1?'':'s'} added`;$('paste').value='';
 };
-$('save').onclick=async()=>{
-  const dep=curDept();if(!dep)return toast('Add a department in Setup first');
-  const lines=S.lines.filter(validL).map(l=>({wc:l.wc,mat:l.mat,qty:+l.qty,pri:l.pri||'Critical',fam:l.fam||'N/A',ver:l.ver||'VL01',type:l.type||''}));
-  const doc={date:S.date,dept:dep.id,lines,savedAt:Date.now(),savedBy:$('who').value.trim().slice(0,60)};
-  if(await put('plans',pid(S.date,dep.id),doc)){S.plans[pid(S.date,dep.id)]=doc;S.lines=structuredClone(lines);S.dirty=false;renderPlan();toast(`Plan saved: ${dep.name}, ${S.date}`)}
+$('add').onclick=()=>{for(let i=0;i<5;i++)S.rows.push(newRow());renderPlan();$('mx').querySelector(`input[data-r="${S.rows.length-5}"][data-c="0"]`)?.focus()};
+$('dropEmpty').onclick=()=>{S.rows=S.rows.filter(r=>r.mat);if(!S.rows.length)S.rows.push(newRow());renderPlan();setDirty()};
+$('revert').onclick=loadPlan;
+async function savePlan(){
+  const dep=curDept();if(!dep){toast('Add a department in Setup first');return false}
+  document.activeElement?.dispatchEvent?.(new Event('change',{bubbles:true}));
+  const bad=S.rows.filter(r=>r.mat&&!r.wc&&days().some(d=>qn(r.q[d])));
+  if(bad.length){toast(`Pick a work centre for ${bad.map(r=>r.mat).slice(0,3).join(', ')}${bad.length>3?'…':''} first`);return false}
+  const who=$('who').value.trim().slice(0,60),now=Date.now();let ok=true;
+  for(const d of days()){const lines=linesFor(d),k=pid(d,dep.id);
+    if(lines.length){const doc={date:d,dept:dep.id,lines,savedAt:now,savedBy:who};ok=ok&&await put('plans',k,doc);if(ok)S.plans[k]=doc}
+    else if(S.plans[k]){ok=ok&&await drop('plans',k);if(ok)delete S.plans[k]}}
+  const rows=S.rows.filter(r=>r.mat).map(r=>({mat:r.mat,wc:r.wc,wcSet:!!r.wcSet,pri:r.pri,fam:r.fam,ver:r.ver,type:r.type}));
+  ok=ok&&await put('rowsets',dep.id,{rows,savedAt:now});
+  if(ok){S.rowsets[dep.id]={rows};S.dirty=false;renderStatus();toast(`Saved ${dep.name}, ${days()[0]} to ${days().at(-1)}`)}
+  return ok;
+}
+$('save').onclick=savePlan;
+$('saveDl').onclick=async()=>{
+  if(!await savePlan())return;const dep=curDept();
+  const rows=days().flatMap(d=>orderRows(d,linesFor(d)));
+  if(!rows.length)return toast('No quantities entered for these dates');
+  downloadCsv(rows,`Production Orders - ${dep.name.replace(/[^\w .-]+/g,' ').replace(/\s+/g,' ').trim()} - ${days()[0]} to ${days().at(-1)}.csv`);
 };
 let armed=0;
-function guard(){if(!S.dirty)return true;if(Date.now()-armed<5000){armed=0;return true}armed=Date.now();toast('Unsaved changes. Save the plan, or repeat within 5 s to discard them.');return false}
+function guard(){if(!S.dirty)return true;if(Date.now()-armed<5000){armed=0;return true}armed=Date.now();toast('Unsaved changes. Save, or repeat within 5 s to discard them.');return false}
 $('dept').onchange=e=>{if(!guard())return e.target.value=S.dept;S.dept=e.target.value;ls.set('dept',S.dept);loadPlan()};
 $('date').onchange=e=>{if(!e.target.value)return;if(!guard())return e.target.value=S.date;S.date=e.target.value;loadPlan()};
+$('ndays').onchange=e=>{if(!guard())return e.target.value=S.ndays;S.ndays=+e.target.value;ls.set('ndays',S.ndays);loadPlan()};
 function goDay(ds){if(!guard())return;S.date=ds;$('date').value=ds;loadPlan()}
-$('prevD').onclick=()=>goDay(addD(S.date,-1));$('nextD').onclick=()=>goDay(addD(S.date,1));$('today').onclick=()=>goDay(iso(new Date()));
-
-function renderTimeline(){
-  const v=S.lines.filter(validL);
-  if(!v.length){$('tl').innerHTML='<p class="muted">Nothing to show yet.</p>';return}
-  const sch=v.map(l=>({l,s:schedule(S.date,l.wc,l.mat,+l.qty)})).sort((a,b)=>a.l.wc<b.l.wc?-1:a.l.wc>b.l.wc?1:0);
-  let lastD=S.date;sch.forEach(x=>{if(x.s.end>lastD)lastD=x.s.end});
-  const days=[];for(let d=S.date;d<=lastD&&days.length<21;d=addD(d,1))days.push(d);
-  const N=days.length,st=hm2m(S.cfg.shiftStart),cap=(+S.cfg.hours||16)*60;
-  const pos=(d,t)=>{const i=days.indexOf(d);if(i<0)return 100;return(i+(isOff(d)?0:Math.min(1,Math.max(0,(t-st)/cap))))/N*100};
-  const cols=`repeat(${N},1fr)`,cls=d=>isOff(d)?'off':'';
-  const bk=`<div class="bk" style="grid-template-columns:${cols}">${days.map(d=>`<i class="${cls(d)}"></i>`).join('')}</div>`;
-  $('tl').innerHTML=`<div class="hd"><div></div><div class="days" style="grid-template-columns:${cols}">${days.map(d=>`<span class="${cls(d)}">${DOW[parseD(d).getDay()]} ${d.slice(8)}</span>`).join('')}</div></div>`+
-    sch.map(({l,s})=>{const a=pos(s.first,st),b=s.m?pos(s.end,hm2m(s.endT)):a;
-      return`<div class="rw"><div class="lb" title="${esc(l.wc+' '+l.mat+' '+(S.desc[l.mat]||''))}">${esc(l.wc)} · <b>${esc(l.mat)}</b> · ${(+l.qty).toLocaleString()}</div><div class="tr">${bk}<div class="b${s.m?'':' nr'}" style="left:${a}%;width:${Math.max(0,b-a)}%"></div></div></div>`}).join('');
-}
+$('prevD').onclick=()=>goDay(addD(S.date,-S.ndays));$('nextD').onclick=()=>goDay(addD(S.date,S.ndays));$('today').onclick=()=>goDay(iso(new Date()));
 
 // ================= suggest from FG plans (BOM explosion) =================
 async function ensureBom(){if(S.bom)return S.bom;$('sugSum').textContent='Loading BOM…';S.bom=await (await fetch('data/bom.json')).json();return S.bom}
 function closeSug(){$('sugPanel').hidden=true;S.sug=[]}
 $('sugClose').onclick=closeSug;
 $('sugBtn').onclick=async()=>{
-  const dep=curDept();if(!dep)return;
-  $('sugPanel').hidden=false;$('sugT').tBodies[0].innerHTML='';
-  const bom=await ensureBom();const ws=new Set(dep.wcs||[]);
-  const src=Object.values(S.plans).filter(p=>p.date===S.date&&p.dept!==dep.id);
-  const need={},from={};
-  const walk=(item,qty,root,depth)=>{if(depth>12)return;for(const [c,q] of bom[item]||[]){const r=qty*q;
-      if(Object.keys(S.rout[c]||{}).some(w=>ws.has(w))||(dep.wcs||[]).some(w=>S.ov[w]?.[c])){need[c]=(need[c]||0)+r;(from[c]=from[c]||new Set()).add(root)}
+  const dep=curDept();if(!dep)return;$('sugPanel').hidden=false;$('sugT').innerHTML='';
+  const bom=await ensureBom(),ws=new Set(dep.wcs||[]),ds=days(),need={},from={};let nsrc=0;
+  const routedHere=c=>Object.keys(S.rout[c]||{}).some(w=>ws.has(w))||(dep.wcs||[]).some(w=>S.ov[w]?.[c]||S.extra[w]?.[c]);
+  ds.forEach(d=>Object.values(S.plans).filter(p=>p.date===d&&p.dept!==dep.id).forEach(p=>{nsrc++;
+    const walk=(item,qty,root,depth)=>{if(depth>12)return;for(const [c,q] of bom[item]||[]){const r=qty*q;
+      if(routedHere(c)){need[c]=need[c]||{};need[c][d]=(need[c][d]||0)+r;(from[c]=from[c]||new Set()).add(root)}
       if(bom[c])walk(c,r,root,depth+1)}};
-  src.forEach(p=>(p.lines||[]).forEach(l=>walk(l.mat,+l.qty,l.mat,0)));
-  const have=new Set(S.lines.filter(validL).map(l=>l.mat));
-  S.sug=Object.entries(need).map(([m,q])=>({mat:m,qty:Math.ceil(q-1e-9),wc:routedWcInDept(m,dep),from:[...from[m]],dup:have.has(m)})).filter(s=>s.qty>0).sort((a,b)=>a.wc<b.wc?-1:a.wc>b.wc?1:b.qty-a.qty);
-  $('sugSum').textContent=src.length?`${S.sug.length} components from ${src.length} saved plan${src.length>1?'s':''} on ${S.date}`:`No other department has saved a plan for ${S.date} yet`;
-  $('sugT').tBodies[0].innerHTML=S.sug.map((s,i)=>`<tr><td><input type="checkbox" class="cb" data-s="${i}"${s.dup?'':' checked'} aria-label="Select ${esc(s.mat)}"></td><td>${esc(s.wc)}</td><td><b>${esc(s.mat)}</b>${s.dup?' <span class="small muted">(already in plan)</span>':''}</td><td class="small">${esc(S.desc[s.mat]||'')}</td><td class="num">${s.qty.toLocaleString()}</td><td class="small muted">${esc(s.from.slice(0,4).join(', '))}${s.from.length>4?' +'+(s.from.length-4):''}</td></tr>`).join('')||'<tr><td colspan="6" class="muted">Nothing in those plans is made on this department\'s work centres.</td></tr>';
+    (p.lines||[]).forEach(l=>walk(l.mat,+l.qty,l.mat,0))}));
+  S.sug=Object.entries(need).map(([m,q])=>({mat:m,wc:routedWcs(m,dep)[0]||'',q:Object.fromEntries(Object.entries(q).map(([d,v])=>[d,Math.ceil(v-1e-9)])),from:[...from[m]]}))
+    .sort((a,b)=>a.wc<b.wc?-1:a.wc>b.wc?1:a.mat<b.mat?-1:1);
+  $('sugSum').textContent=nsrc?`${S.sug.length} components from ${nsrc} saved department-day plans`:'No other department has saved plans for these dates yet';
+  $('sugT').innerHTML=`<thead><tr><th><input type="checkbox" class="cb" id="sugAll" checked aria-label="Select all"></th><th>Item</th><th>Work centre</th><th>Description</th>${ds.map(d=>`<th class="num">${d.slice(5).replace('-','/')}</th>`).join('')}<th>Used in</th></tr></thead><tbody>`+
+    (S.sug.map((s,i)=>`<tr><td><input type="checkbox" class="cb" data-s="${i}" checked aria-label="Select ${esc(s.mat)}"></td><td><b>${esc(s.mat)}</b></td><td>${esc(s.wc)}</td><td class="small">${esc(S.desc[s.mat]||'')}</td>${ds.map(d=>`<td class="num">${s.q[d]?s.q[d].toLocaleString():''}</td>`).join('')}<td class="small muted">${esc(s.from.slice(0,3).join(', '))}${s.from.length>3?' +'+(s.from.length-3):''}</td></tr>`).join('')||`<tr><td colspan="${5+ds.length}" class="muted">Nothing in those plans is made on this department's work centres.</td></tr>`)+'</tbody>';
+  $('sugAll').onchange=e=>document.querySelectorAll('#sugT [data-s]').forEach(c=>c.checked=e.target.checked);
 };
-$('sugAll').onchange=e=>document.querySelectorAll('#sugT [data-s]').forEach(c=>c.checked=e.target.checked);
 $('sugAdd').onclick=()=>{
   const picked=[...document.querySelectorAll('#sugT [data-s]:checked')].map(c=>S.sug[+c.dataset.s]);
   if(!picked.length)return toast('Nothing selected');
-  picked.forEach(s=>S.lines.push({wc:s.wc,mat:s.mat,qty:String(s.qty),pri:'Critical',fam:'N/A',ver:'VL01',type:''}));
-  closeSug();renderPlan();setDirty();toast(`${picked.length} lines added. Check quantities against stock, then save.`);
+  S.rows=S.rows.filter(r=>r.mat||Object.values(r.q).some(qn));
+  picked.forEach(s=>{let r=S.rows.find(x=>x.mat===s.mat&&x.wc===s.wc);if(!r){r=newRow(s.mat);r.wc=s.wc;S.rows.push(r)}Object.assign(r.q,s.q)});
+  closeSug();renderPlan();setDirty();toast(`${picked.length} items added. Check the quantities against stock, then save.`);
 };
 
 // ================= export =================
@@ -252,11 +303,8 @@ const setRange=(a,b)=>{$('exFrom').value=a;$('exTo').value=b;ls.set('exRange',[a
 $('exFrom').onchange=$('exTo').onchange=()=>setRange($('exFrom').value,$('exTo').value);
 $('exToday').onclick=()=>{const t=iso(new Date());setRange(t,t)};
 $('exWeek').onclick=()=>{const t=iso(new Date());setRange(t,addD(t,6))};
-$('exDl').onclick=()=>{
-  const f=$('exFrom').value,t=$('exTo').value,name=`Production Orders - ${f}${t!==f?' to '+t:''}.csv`;
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csvText(S.exRows||[])],{type:'text/csv'}));a.download=name;document.body.appendChild(a);a.click();
-  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);$('exMsg').textContent='Downloaded '+name;
-};
+function downloadCsv(rows,name){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csvText(rows)],{type:'text/csv'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
+$('exDl').onclick=()=>{const f=$('exFrom').value,t=$('exTo').value,name=`Production Orders - ${f}${t!==f?' to '+t:''}.csv`;downloadCsv(S.exRows||[],name);$('exMsg').textContent='Downloaded '+name};
 $('exCopy').onclick=async()=>{try{await navigator.clipboard.writeText(csvText(S.exRows||[]));$('exMsg').textContent='CSV copied'}catch(e){$('exMsg').textContent='Copy was blocked by the browser'}};
 
 // ================= setup =================
@@ -338,7 +386,7 @@ function show(v){document.querySelectorAll('nav button').forEach(x=>x.setAttribu
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.v));
 document.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>show(b.dataset.goto));
 $('who').value=ls.get('who','');$('who').oninput=e=>ls.set('who',e.target.value);
-$('date').value=S.date;
+$('date').value=S.date;$('ndays').value=String(S.ndays);
 {const r=ls.get('exRange',null);$('exFrom').value=r?.[0]||S.date;$('exTo').value=r?.[1]||S.date}
 addEventListener('beforeunload',e=>{if(S.dirty){e.preventDefault();e.returnValue=''}});
 
@@ -357,8 +405,9 @@ addEventListener('beforeunload',e=>{if(S.dirty){e.preventDefault();e.returnValue
   const err=e=>{toast('Firebase: '+(e.message||e)+'. Check Firestore rules.');$('conn').textContent='Firebase error'};
   store.watch('config',m=>{if(m.main)S.cfg={...S.cfg,...m.main};renderAll()},err);
   store.watch('depts',m=>{const l=Object.entries(m).map(([id,d])=>({id,...d})).sort((a,b)=>(a.order??0)-(b.order??0));deptsFromStore=l.length>0;S.depts=l.length?l:defaultDepts();renderAll()},err);
-  store.watch('overrides',m=>{const o={};for(const [w,d] of Object.entries(m))o[w]=d.items||{};S.ov=o;S.dirty?(refreshCalcs(),renderKpis(),renderTimeline()):renderAll()},err);
+  store.watch('overrides',m=>{const o={};for(const [w,d] of Object.entries(m))o[w]=d.items||{};S.ov=o;S.dirty?softRefresh():renderAll()},err);
   store.watch('plans',m=>{S.plans=m;S.dirty?renderStatus():renderAll();if(!$('vExport').hidden)buildExport()},err);
+  store.watch('rowsets',m=>{S.rowsets=m;if(!S.dirty)renderAll()},err);
   const v=location.hash.slice(1);if(['export','setup'].includes(v))show(v);
 })();
 }

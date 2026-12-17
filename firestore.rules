@@ -7,5 +7,6 @@ service cloud.firestore {
     match /ipo_depts/{id}     { allow read, write: if true; }
     match /ipo_overrides/{id} { allow read, write: if true; }
     match /ipo_plans/{id}     { allow read, write: if true; }
+    match /ipo_rowsets/{id}   { allow read, write: if true; }
   }
 }

@@ -95,48 +95,64 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 <main id="vPlan" class="wrap">
   <div class="bar1">
     <label class="f">Department<select id="dept"></select></label>
-    <label class="f">Plan date<input type="date" id="date"></label>
-    <button id="prevD" aria-label="Previous day">◀</button>
-    <button id="nextD" aria-label="Next day">▶</button>
-    <button id="today">Today</button>
+    <label class="f">From<input type="date" id="date"></label>
+    <label class="f">Days<select id="ndays"><option>7</option><option>14</option><option>31</option></select></label>
+    <button id="prevD" aria-label="Previous period">◀</button>
+    <button id="nextD" aria-label="Next period">▶</button>
+    <button id="today">From today</button>
   </div>
   <div class="kpis" id="kpis"></div>
 
   <section class="panel">
-    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px"><h2 style="margin:0">Orders for this day</h2><span id="status"></span></div>
-    <div class="scroll"><table id="lines" class="stack">
-      <thead><tr><th>Work centre</th><th>Material</th><th class="num">Qty</th><th>Priority</th><th>Family</th><th>Version</th><th>Type</th><th>Order no.</th><th>Planned end</th><th></th></tr></thead>
-      <tbody></tbody></table></div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px"><h2 style="margin:0">Plan: items × dates</h2><span id="status"></span></div>
+    <p class="small muted" style="margin:0 0 10px">Type an item code and the work centre is picked from the routing. Enter quantities under each date. You can paste a block from Excel into any cell: item codes in the first column, quantities across the dates. Hover over a quantity to see its order number and planned end. Red cells have no run rate.</p>
+    <div class="mx" id="mxWrap"><table id="mx"></table></div>
     <div class="acts">
-      <button id="add">+ Add line</button>
+      <button id="add">+ Add 5 rows</button>
       <button id="sugBtn">Suggest from FG plans</button>
-      <button id="copyPrev">Copy last saved day</button>
-      <button id="clear">Clear</button>
+      <button id="dropEmpty">Remove empty rows</button>
       <button id="revert">Discard changes</button>
-      <button id="save" class="pri">Save plan</button>
+      <button id="save">Save plan</button>
+      <button id="saveDl" class="pri">Save &amp; download CSV</button>
     </div>
   </section>
 
   <section class="panel" id="sugPanel" hidden>
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px"><h2 style="margin:0">Suggested from finished-good plans</h2><span id="sugSum" class="small muted"></span></div>
-    <p class="small muted" style="margin:0 0 8px">Takes the plans other departments saved for this date, explodes them through the BOM (all levels, alternative 1) and lists the components routed at this department's work centres. Quantities are gross: stock is not netted off.</p>
-    <div class="scroll"><table id="sugT" class="stack"><thead><tr><th><input type="checkbox" class="cb" id="sugAll" aria-label="Select all" checked></th><th>Work centre</th><th>Material</th><th>Description</th><th class="num">Required</th><th>Used in</th></tr></thead><tbody></tbody></table></div>
+    <p class="small muted" style="margin:0 0 8px">Takes the plans other departments saved for these dates and runs them through the BOM (all levels, alternative 1). It lists the components made on this department's work centres. Quantities are gross: stock is not netted off. Adding them replaces the quantities already in those cells.</p>
+    <div class="scroll"><table id="sugT"></table></div>
     <div class="acts"><button id="sugAdd" class="pri">Add selected to plan</button><button id="sugClose">Close</button></div>
   </section>
 
   <section class="panel">
     <h2>Paste lines</h2>
-    <p class="small muted" style="margin:0 0 6px">One order per row: <b>Material, Qty</b> or <b>Work centre, Material, Qty</b>. Tabs from Excel or SAP work too. Without a work centre, the first of this department's work centres that the routing allows is used.</p>
-    <textarea id="paste" placeholder="1150043C	163-1072	11920&#10;187-1026, 4000"></textarea>
-    <div class="acts"><button id="pasteAdd">Add pasted lines</button><span id="pasteMsg" class="small muted" style="align-self:center"></span></div>
-  </section>
-
-  <section class="panel">
-    <h2>Timeline</h2>
-    <p class="small muted" style="margin:0 0 8px">Each bar runs from the shift start to the calculated end, counting working hours only. Shaded columns are off days; red bars have no run rate.</p>
-    <div class="scroll"><div id="tl"></div></div>
+    <p class="small muted" style="margin:0 0 6px">One item per row: <b>Item code</b>, then quantities for the first date, second date and so on. Columns can be separated by tabs (from Excel) or commas.</p>
+    <textarea id="paste" placeholder="163-1072	11920	11920		11920&#10;187-1026, 4000, 6000"></textarea>
+    <div class="acts"><button id="pasteAdd">Add pasted rows</button><span id="pasteMsg" class="small muted" style="align-self:center"></span></div>
   </section>
 </main>
+<style>
+.mx{overflow:auto;max-height:70vh;border:1px solid var(--ln)}
+#mx{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%}
+#mx th,#mx td{border-bottom:1px solid var(--ln);border-right:1px solid var(--ln);padding:0;background:var(--pn)}
+#mx thead th{position:sticky;top:0;z-index:2;padding:6px;text-align:center;font-size:12px;line-height:1.25}
+#mx th.off,#mx td.off{background:var(--off)}
+#mx tfoot td{position:sticky;bottom:0;z-index:2;font-size:12px;padding:4px 6px;text-align:end;font-weight:600}
+#mx .it{position:sticky;left:0;z-index:1;min-width:230px;max-width:230px;padding:2px 6px}
+#mx thead .it,#mx tfoot .it{z-index:3}
+#mx .it input{width:100%;min-height:32px;border:0;font-weight:600;padding:2px 4px;background:transparent}
+#mx .it .ds{font-size:11px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 4px}
+#mx .wc{font-size:12px;padding:2px 6px;white-space:nowrap;min-width:110px}
+#mx .wc select{min-height:30px;font-size:13px;padding:0 4px;max-width:140px}
+#mx .pr select{min-height:30px;font-size:13px;border:0;background:transparent;padding:0 4px}
+#mx td.q input{width:84px;min-height:34px;border:0;text-align:end;padding:2px 6px;font-variant-numeric:tabular-nums;background:transparent}
+#mx td.q.nr input{color:var(--red);font-weight:700}
+#mx td.q.has{background:light-dark(#eef3f7,#232a31)}
+#mx td.tot{font-size:13px;text-align:end;padding:2px 8px;font-variant-numeric:tabular-nums;font-weight:600}
+#mx td.x button{min-height:30px;padding:0 8px;border:0;background:transparent;color:var(--mu)}
+#mx input:focus{outline:2px solid var(--red);outline-offset:-2px}
+</style>
+
 
 <main id="vExport" class="wrap" hidden>
   <div class="bar1">
