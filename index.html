@@ -199,6 +199,12 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
     </section>
   </div>
   <section class="panel">
+    <h2>CKD machines and the items they make</h2>
+    <p class="small muted" style="margin:0 0 8px">Moulding and every other work centre follow the routing. CKD items listed here go to their machine instead of the manual CKD line (1150043V), and anyone can still change it on the plan. Separate item codes with commas. <span id="machState"></span></p>
+    <div class="scroll"><table id="machT" class="stack"><thead><tr><th>Machine</th><th>Items</th></tr></thead><tbody></tbody></table></div>
+    <div class="acts"><button id="mReset">Load defaults from machine names</button><button id="mSave" class="pri">Save machine list</button></div>
+  </section>
+  <section class="panel">
     <h2>Departments and their work centres</h2>
     <p class="small muted" style="margin:0 0 8px">Each department sees only its own work centres on the Plan tab. The defaults come from the work-centre master, grouped by plant and responsible person.</p>
     <div class="scroll"><table id="deptT" class="stack"><thead><tr><th>Department</th><th>Work centres (comma separated)</th><th></th></tr></thead><tbody></tbody></table></div>
@@ -225,6 +231,6 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 <div id="toast" role="status"></div>
 <footer class="wrap small muted" style="padding:20px 16px 40px">Master data: routing, BOM and work-centre master files in <code>data/</code>. No accounts needed.</footer>
 
-<script src="app.js?v=8"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>

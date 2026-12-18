@@ -41,7 +41,7 @@ function fbConfig(){const c=ls.get('fbcfg',null)||window.FIREBASE_CONFIG;return 
 
 // ================= state =================
 const S={cfg:{shiftStart:'07:30',hours:16,offDays:[0],holidays:[],eff:85},depts:[],ov:{},plans:{},
-  rout:{},extra:{},mach:{},bom:null,desc:{},type:{},wcs:[],wcName:{},
+  rout:{},extra:{},mach:{},machines:null,bom:null,desc:{},type:{},wcs:[],wcName:{},
   dept:ls.get('dept',''),date:iso(new Date()),ndays:ls.get('ndays',7),rows:[],rowsets:{},dirty:false,sug:[]};
 let store=null,deptsFromStore=false;
 
@@ -96,8 +96,12 @@ const pid=(ds,dep)=>ds+'__'+dep;
 const days=()=>{const n=+S.ndays||7,o=[];for(let i=0;i<n;i++)o.push(addD(S.date,i));return o};
 const newRow=(mat='')=>({mat,wc:'',wcSet:false,pri:'Critical',fam:'N/A',ver:'VL01',type:'',q:{}});
 // machines whose work-centre name lists the item, e.g. "CKD-A01-1138/39/2233" makes 299-1138, 299-1139, 299-2233
-function machineMap(){const m={};S.wcs.forEach(w=>{const g=String(w.name||'').match(/^CKD-A\d+-([\d\/]+)\s*$/i);if(!g)return;let prev='';
-  g[1].split('/').filter(Boolean).forEach(p=>{const full=p.length<prev.length?prev.slice(0,prev.length-p.length)+p:p;prev=full;(m['299-'+full]=m['299-'+full]||[]).push(w.id)})});return m}
+// CKD machines and the items they make. Default: item codes in the machine names ("CKD-A01-1138/39/2233" = 299-1138, 299-1139, 299-2233),
+// plus 299-6233 on 11543V10. Once saved in Setup, the saved list is used instead.
+function defaultMachines(){const m={};S.wcs.forEach(w=>{const g=String(w.name||'').match(/^CKD-A\d+-([\d\/]+)\s*$/i);if(!g)return;let prev='';
+  m[w.id]=m[w.id]||[];g[1].split('/').filter(Boolean).forEach(p=>{const full=p.length<prev.length?prev.slice(0,prev.length-p.length)+p:p;prev=full;m[w.id].push('299-'+full)})});
+  if(m['11543V10']&&!m['11543V10'].includes('299-6233'))m['11543V10'].push('299-6233');return m}
+function machineMap(){const src=S.machines||defaultMachines(),m={};Object.entries(src).forEach(([wc,items])=>(items||[]).forEach(it=>(m[it]=m[it]||[]).push(wc)));return m}
 function routedWcs(mat,dep=curDept()){ // work centres that make the item: machine named for it, then routing (this department first)
   const ws=dep?.wcs||[],r=S.rout[mat]||{},ov=w=>S.ov[w]?.[mat]||S.extra[w]?.[mat];
   const mach=S.mach[mat]||[],inDept=ws.filter(w=>r[w]!=null||ov(w)),anyWc=Object.keys(r);
@@ -334,8 +338,15 @@ function renderSetup(){
   const fc=fbConfig();$('fbState').innerHTML=store?.kind==='firebase'?`<b>Connected</b> to Firebase project ${esc(store.project)}. Plans are shared.`:`<b class="nr">Not connected.</b> Plans are saved in this browser only.`;
   $('fbCfg').value=ls.get('fbcfg',null)?JSON.stringify(ls.get('fbcfg')):'';
   $('fbClear').disabled=!ls.get('fbcfg',null);$('fbPush').disabled=store?.kind!=='firebase';
-  renderDeptTable(S.depts);renderRateWc();
+  renderDeptTable(S.depts);renderRateWc();renderMachines();
 }
+function ckdMachineIds(){return S.wcs.filter(w=>/^11543V/i.test(w.id)||/^CKD-A\d+/i.test(w.name||'')).map(w=>w.id).filter((w,i,a)=>a.indexOf(w)===i).sort()}
+function renderMachines(){const src=S.machines||defaultMachines();
+  $('machT').tBodies[0].innerHTML=ckdMachineIds().map(w=>`<tr data-w="${esc(w)}"><td><b>${esc(w)}</b><div class="small muted">${esc(S.wcName[w]||'')}</div></td><td><input data-k="items" value="${esc((src[w]||[]).join(', '))}" aria-label="Items made on ${esc(w)}" style="width:100%"></td></tr>`).join('');
+  $('machState').textContent=S.machines?'Using the saved list.':'Not saved yet: showing the defaults read from the machine names.'}
+$('mSave').onclick=async()=>{const map={};[...$('machT').tBodies[0].rows].forEach(tr=>{const v=tr.querySelector('input').value.split(/[,\s]+/).map(x=>x.trim().toUpperCase()).filter(Boolean);if(v.length)map[tr.dataset.w]=[...new Set(v)]});
+  if(await put('config','machines',{map,savedAt:Date.now()})){S.machines=map;S.mach=machineMap();renderMachines();toast('CKD machine list saved');renderAll()}};
+$('mReset').onclick=()=>{const keep=S.machines;S.machines=null;renderMachines();S.machines=keep;$('machState').textContent='Defaults loaded. Press Save to use them.'};
 $('cSave').onclick=async()=>{
   const cfg={shiftStart:$('cStart').value||'07:30',hours:Math.min(24,Math.max(1,+$('cHours').value||16)),eff:Math.min(200,Math.max(10,+$('cEff').value||85)),
     offDays:[...document.querySelectorAll('#cOff input:checked')].map(i=>+i.value),holidays:$('cHol').value.split(/[,\s]+/).filter(x=>/^\d{4}-\d\d-\d\d$/.test(x))};
@@ -424,7 +435,7 @@ addEventListener('beforeunload',e=>{if(S.dirty){e.preventDefault();e.returnValue
   $('conn').className=store.kind==='firebase'?'':'local';
   $('localBanner').hidden=store.kind==='firebase';
   const err=e=>{toast('Firebase: '+(e.message||e)+'. Check Firestore rules.');$('conn').textContent='Firebase error'};
-  store.watch('config',m=>{if(m.main)S.cfg={...S.cfg,...m.main};renderAll()},err);
+  store.watch('config',m=>{if(m.main)S.cfg={...S.cfg,...m.main};S.machines=m.machines?.map||null;S.mach=machineMap();if(!$('vSetup').hidden)renderMachines();renderAll()},err);
   store.watch('depts',m=>{const l=Object.entries(m).map(([id,d])=>({id,...d})).sort((a,b)=>(a.order??0)-(b.order??0));deptsFromStore=l.length>0;S.depts=l.length?l:defaultDepts();renderAll()},err);
   store.watch('overrides',m=>{const o={};for(const [w,d] of Object.entries(m))o[w]=d.items||{};S.ov=o;S.dirty?softRefresh():renderAll()},err);
   store.watch('plans',m=>{S.plans=m;S.dirty?renderStatus():renderAll();if(!$('vExport').hidden)buildExport()},err);
