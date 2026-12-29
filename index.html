@@ -193,7 +193,7 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
       <div class="small muted" style="margin:8px 0 4px">Off days each week</div>
       <div class="chips" id="cOff"></div>
       <label class="f" style="margin-top:8px">Holidays (YYYY-MM-DD, comma separated)<input id="cHol" placeholder="2027-01-14, 2027-02-04"></label>
-      <p class="small muted">Run time per piece = routing SMV ÷ efficiency, unless an override is set below. An order dated on an off day starts at the next working shift.</p>
+      <p class="small muted">Run time per piece = routing SMV ÷ efficiency, unless an override is set below. An order that works out at more than 30 days is set to 7 days, unless its rate is an override. An order dated on an off day starts at the next working shift.</p>
       <div class="acts"><button id="cSave" class="pri">Save calendar</button></div>
     </section>
     <section class="panel">
@@ -243,6 +243,6 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 <div id="toast" role="status"></div>
 <footer class="wrap small muted" style="padding:20px 16px 40px">Master data: routing, BOM and work-centre master files in <code>data/</code>. No accounts needed.</footer>
 
-<script src="app.js?v=13"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>

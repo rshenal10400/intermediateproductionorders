@@ -56,7 +56,18 @@ function mpc(wc,mat){ // effective minutes per piece
   const s=S.rout[mat]?.[wc];return s>0?s/((+S.cfg.eff||100)/100):0;
 }
 function mpcNoOv(wc,mat){const x=S.extra[wc]?.[mat];if(x>0)return x;const s=S.rout[mat]?.[wc];return s>0?s/((+S.cfg.eff||100)/100):0}
+// Rule: a calculated run of more than CAP_OVER days is treated as a wrong routing time and set to CAP_TO days (calendar days,
+// moved to the next working day if it lands on an off day). A run rate typed in Setup is trusted and never capped.
+const CAP_OVER=30,CAP_TO=7;
 function schedule(ds,wc,mat,qty){
+  const s=rawSchedule(ds,wc,mat,qty);
+  if(S.ov[wc]?.[mat]>0)return s;
+  const len=Math.round((parseD(s.end)-parseD(s.first))/864e5)+(hm2m(s.endT)-hm2m(S.cfg.shiftStart))/1440;
+  if(len<=CAP_OVER)return s;
+  let e=addD(s.first,CAP_TO),g=0;while(isOff(e)&&g++<60)e=addD(e,1);
+  return{...s,end:e,endT:S.cfg.shiftStart,cap:true};
+}
+function rawSchedule(ds,wc,mat,qty){
   const m=mpc(wc,mat),cap=Math.round((+S.cfg.hours||16)*60),st=hm2m(S.cfg.shiftStart);
   let mins=m?qty*m:0,d=ds,g=0;
   while(isOff(d)&&g++<60)d=addD(d,1);
@@ -144,7 +155,7 @@ function cellInfo(){ // {date:{rowIndex:{no,end,nr}}}
   const out={};days().forEach(d=>{out[d]={};const seq={};
     S.rows.map((r,i)=>({r,i})).filter(x=>x.r.mat&&x.r.wc&&qn(x.r.q[d])).sort((a,b)=>a.r.wc<b.r.wc?-1:a.r.wc>b.r.wc?1:a.i-b.i)
       .forEach(({r,i})=>{seq[r.wc]=(seq[r.wc]||0)+1;const s=schedule(d,r.wc,r.mat,qn(r.q[d]));
-        out[d][i]={no:`${r.wc}-${yymmdd(d)}-${String(seq[r.wc]).padStart(3,'0')}`,end:`${s.end} ${s.endT}`,nr:!s.m}})});
+        out[d][i]={no:`${r.wc}-${yymmdd(d)}-${String(seq[r.wc]).padStart(3,'0')}`,end:`${s.end} ${s.endT}`,nr:!s.m,cap:!!s.cap}})});
   return out;
 }
 function wcCell(r,i){
@@ -158,7 +169,7 @@ function wcCell(r,i){
 }
 function rowHtml(r,i,ds=days(),info=cellInfo()){let tot=0;
     const cells=ds.map((d,j)=>{const v=qn(r.q[d]);tot+=v;const c=info[d][i];
-      return`<td class="q${isOff(d)?' off':''}${v?' has':''}${c?.nr?' nr':''}" title="${c?esc(c.no+'  ·  ends '+c.end+(c.nr?'  ·  no run rate':'')):''}"><input data-r="${i}" data-c="${j+1}" inputmode="numeric" value="${v||''}" aria-label="${esc((r.mat||'row '+(i+1))+' '+d)}"></td>`}).join('');
+      return`<td class="q${isOff(d)?' off':''}${v?' has':''}${c?.nr?' nr':''}" title="${c?esc(c.no+'  ·  ends '+c.end+(c.nr?'  ·  no run rate':'')+(c.cap?`  ·  over ${CAP_OVER} days by routing, set to ${CAP_TO}`:'')):''}"><input data-r="${i}" data-c="${j+1}" inputmode="numeric" value="${v||''}" aria-label="${esc((r.mat||'row '+(i+1))+' '+d)}"></td>`}).join('');
     return`<tr data-i="${i}"><td class="it"><input data-r="${i}" data-c="0" value="${esc(r.mat)}" list="matList" placeholder="item code" autocomplete="off" aria-label="Item code"><div class="ds">${esc(S.desc[r.mat]||'')}</div></td>
       <td class="wc">${wcCell(r,i)}</td>
       <td class="pr"><select data-k="pri" data-i="${i}" aria-label="Priority">${PRI.map(p=>`<option${p===r.pri?' selected':''}>${p}</option>`).join('')}</select></td>
@@ -183,7 +194,7 @@ function renderKpis(info=cellInfo()){
 let refT=0;function softRefresh(){clearTimeout(refT);refT=setTimeout(()=>{
   const ds=days(),info=cellInfo(),tb=$('mx').tBodies[0];
   [...tb.rows].forEach(tr=>{const i=+tr.dataset.i,r=S.rows[i];let tot=0;
-    ds.forEach((d,j)=>{const td=tr.cells[3+j],v=qn(r.q[d]),c=info[d][i];tot+=v;td.classList.toggle('has',!!v);td.classList.toggle('nr',!!c?.nr);td.title=c?c.no+'  ·  ends '+c.end+(c.nr?'  ·  no run rate':''):''});
+    ds.forEach((d,j)=>{const td=tr.cells[3+j],v=qn(r.q[d]),c=info[d][i];tot+=v;td.classList.toggle('has',!!v);td.classList.toggle('nr',!!c?.nr);td.title=c?c.no+'  ·  ends '+c.end+(c.nr?'  ·  no run rate':'')+(c.cap?`  ·  over ${CAP_OVER} days by routing, set to ${CAP_TO}`:''):''});
     tr.cells[3+ds.length].textContent=tot?tot.toLocaleString():''});
   const f=$('mx').tFoot.rows[0];ds.forEach((d,j)=>{const t=S.rows.reduce((a,r)=>a+(r.mat?qn(r.q[d]):0),0);f.cells[3+j].textContent=t?t.toLocaleString():''});
   f.cells[3+ds.length].textContent=S.rows.reduce((a,r)=>a+(r.mat?ds.reduce((b,d)=>b+qn(r.q[d]),0):0),0).toLocaleString();
@@ -344,8 +355,8 @@ function buildExport(){
     deps.map(dp=>`<tr><th style="text-align:start;white-space:normal">${esc(deptLabel(dp))}</th>${days.map(d=>{const p=S.plans[pid(d,dp.id)];return p?`<td class="y">${(p.lines||[]).length}</td>`:'<td class="muted">·</td>'}).join('')}</tr>`).join('');
   const rows=exportRows();
   pickList($('prev'),rows,exLineOff,sel=>{
-    S.exRows=sel;const nr=sel.filter(r=>!mpc(r[1],r[2])).length;
-    $('exSum').textContent=rows.length?`${sel.length} of ${rows.length} orders ticked · ${new Set(sel.map(r=>r[1])).size} work centres${nr?` · ${nr} without a run rate (end = start)`:''}`:'No saved orders in this range';
+    S.exRows=sel;const nr=sel.filter(r=>!mpc(r[1],r[2])).length,cp=sel.filter(r=>schedule(r[4],r[1],r[2],+r[3]).cap).length;
+    $('exSum').textContent=rows.length?`${sel.length} of ${rows.length} orders ticked · ${new Set(sel.map(r=>r[1])).size} work centres${nr?` · ${nr} without a run rate (end = start)`:''}${cp?` · ${cp} over ${CAP_OVER} days by routing, set to ${CAP_TO}`:''}`:'No saved orders in this range';
     $('exDl').disabled=$('exCopy').disabled=!sel.length;
   });
 }
