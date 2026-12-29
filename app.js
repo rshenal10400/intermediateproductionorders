@@ -14,6 +14,7 @@ const ls={get(k,d){try{const v=localStorage.getItem('ipo.'+k);return v==null?d:J
 function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',3500)}
 
 // ================= storage: Firebase Firestore, or this browser =================
+const DATA_V=11; // raise this when a file in data/ changes, so browsers do not use a cached copy
 const COLLS=['config','depts','overrides','plans','rowsets'];
 function localStore(){
   const subs={};
@@ -276,7 +277,7 @@ function goDay(ds){if(!guard())return;S.date=ds;$('date').value=ds;loadPlan()}
 $('prevD').onclick=()=>goDay(addD(S.date,-S.ndays));$('nextD').onclick=()=>goDay(addD(S.date,S.ndays));$('today').onclick=()=>goDay(iso(new Date()));
 
 // ================= suggest from FG plans (BOM explosion) =================
-async function ensureBom(){if(S.bom)return S.bom;$('sugSum').textContent='Loading BOM…';S.bom=await (await fetch('data/bom.json')).json();return S.bom}
+async function ensureBom(){if(S.bom)return S.bom;$('sugSum').textContent='Loading BOM…';S.bom=await (await fetch('data/bom.json?v='+DATA_V)).json();return S.bom}
 function closeSug(){$('sugPanel').hidden=true;S.sug=[]}
 $('sugClose').onclick=closeSug;
 $('sugBtn').onclick=async()=>{
@@ -446,7 +447,7 @@ addEventListener('beforeunload',e=>{if(S.dirty){e.preventDefault();e.returnValue
 
 (async()=>{
   try{
-    const [w,r,x,m]=await Promise.all(['workcentres','routings','extra_rates','materials'].map(f=>fetch(`data/${f}.json`).then(r=>{if(!r.ok)throw new Error(f+'.json '+r.status);return r.json()})));
+    const [w,r,x,m]=await Promise.all(['workcentres','routings','extra_rates','materials'].map(f=>fetch(`data/${f}.json?v=${DATA_V}`).then(r=>{if(!r.ok)throw new Error(f+'.json '+r.status);return r.json()})));
     S.wcs=w;w.forEach(c=>S.wcName[c.id]=c.name);S.mach=machineMap();S.rout=r;S.extra=x;S.desc=m.desc||{};S.type=m.type||{};
   }catch(e){$('conn').textContent='Master data failed to load: '+e.message;return}
   S.depts=defaultDepts();
