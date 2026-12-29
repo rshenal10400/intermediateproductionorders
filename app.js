@@ -15,7 +15,7 @@ function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';cle
 
 // ================= storage: Firebase Firestore, or this browser =================
 const DATA_V=12; // raise this when a file in data/ changes, so browsers do not use a cached copy
-const COLLS=['config','depts','overrides','plans','rowsets'];
+const COLLS=['config','depts','overrides','plans'];
 function localStore(){
   const subs={};
   const read=c=>ls.get('db.'+c,{});
@@ -23,7 +23,8 @@ function localStore(){
   return{kind:'local',
     watch(c,cb){subs[c]=cb;cb(read(c))},
     async set(c,id,data){const m=read(c);m[id]=data;ls.set('db.'+c,m);subs[c]?.(m)},
-    async del(c,id){const m=read(c);delete m[id];ls.set('db.'+c,m);subs[c]?.(m)}};
+    async del(c,id){const m=read(c);delete m[id];ls.set('db.'+c,m);subs[c]?.(m)},
+    async tx(c,ids,fn){const m=read(c),out={};ids.forEach(id=>{out[id]=fn(id,m[id]||null)});for(const id of ids)if(out[id])m[id]=out[id];else delete m[id];ls.set('db.'+c,m);subs[c]?.(m);return out}};
 }
 function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>no(new Error('Could not load '+src));document.head.appendChild(s)})}
 async function firebaseStore(cfg){
@@ -36,14 +37,16 @@ async function firebaseStore(cfg){
   return{kind:'firebase',project:cfg.projectId,
     watch(c,cb,err){fs.collection(pre+c).onSnapshot(s=>{const m={};s.forEach(d=>m[d.id]=d.data());cb(m)},e=>err?.(e))},
     set:(c,id,data)=>fs.collection(pre+c).doc(id).set(data),
-    del:(c,id)=>fs.collection(pre+c).doc(id).delete()};
+    del:(c,id)=>fs.collection(pre+c).doc(id).delete(),
+    tx:(c,ids,fn)=>fs.runTransaction(async t=>{const refs=ids.map(id=>fs.collection(pre+c).doc(id)),cur=await Promise.all(refs.map(r=>t.get(r))),out={};
+      ids.forEach((id,i)=>{out[id]=fn(id,cur[i].exists?cur[i].data():null)});ids.forEach((id,i)=>{if(out[id])t.set(refs[i],out[id]);else if(cur[i].exists)t.delete(refs[i])});return out})};
 }
 function fbConfig(){const c=ls.get('fbcfg',null)||window.FIREBASE_CONFIG;return c&&c.projectId&&c.apiKey?c:null}
 
 // ================= state =================
 const S={cfg:{shiftStart:'07:30',hours:16,offDays:[0],holidays:[],eff:85},depts:[],ov:{},plans:{},
   rout:{},extra:{},mach:{},machines:null,bom:null,desc:{},type:{},wcs:[],wcName:{},
-  plant:ls.get('plant',''),dept:ls.get('dept',''),date:iso(new Date()),ndays:ls.get('ndays',7),rows:[],rowsets:{},dirty:false,sug:[]};
+  plant:ls.get('plant',''),dept:ls.get('dept',''),date:iso(new Date()),ndays:ls.get('ndays',7),rows:[],edit:null,open:new Set(),dirty:false,sug:[]};
 let store=null,deptsFromStore=false;
 
 // ================= scheduling =================
@@ -80,11 +83,27 @@ function rawSchedule(ds,wc,mat,qty){
 }
 const yymmdd=ds=>ds.slice(2,4)+ds.slice(5,7)+ds.slice(8,10);
 const validL=l=>l.wc&&l.mat&&+l.qty>0;
-function sortIdx(lines){return lines.map((l,i)=>({l,i})).filter(x=>validL(x.l)).sort((a,b)=>a.l.wc<b.l.wc?-1:a.l.wc>b.l.wc?1:a.i-b.i)}
-function orderRows(ds,lines){
-  const seq={};
-  return sortIdx(lines).map(({l})=>{seq[l.wc]=(seq[l.wc]||0)+1;const s=schedule(ds,l.wc,l.mat,+l.qty);
-    return[`${l.wc}-${yymmdd(ds)}-${String(seq[l.wc]).padStart(3,'0')}`,l.wc,l.mat,String(+l.qty),ds,S.cfg.shiftStart,s.end,s.endT,l.pri||'Critical',l.fam||'N/A',l.ver||'VL01',l.type||'']});
+// Every line belongs to a saved entry (sid) and carries its order sequence number (n), so numbers stay put when entries are added or removed.
+// Lines saved before entries existed have neither: they are grouped by the time their plan was saved and numbered in order.
+const normLine=(l,p)=>({...l,sid:l.sid||'L'+(p.savedAt||0),at:l.at||p.savedAt||0,by:l.by??p.savedBy??''});
+function numbered(ds,swap={}){ // all lines of one date with their numbers; swap = {planId: doc} to use instead of the loaded copy
+  const all=[],used={},src={...S.plans,...swap};
+  Object.keys(src).sort().forEach(id=>{const p=src[id];if(p&&p.date===ds)(p.lines||[]).forEach(l=>{if(validL(l))all.push({id,dept:p.dept,l:normLine(l,p),n:0})})});
+  all.forEach(x=>{const u=used[x.l.wc]=used[x.l.wc]||new Set();if(x.l.n>0&&!u.has(x.l.n)){x.n=x.l.n;u.add(x.n)}});
+  all.forEach(x=>{if(x.n)return;const u=used[x.l.wc];let n=1;while(u.has(n))n++;x.n=n;u.add(n)});
+  return all;
+}
+const orderNo=(wc,ds,n)=>`${wc}-${yymmdd(ds)}-${String(n).padStart(3,'0')}`;
+function orderRows(ds,items){
+  return [...items].sort((a,b)=>a.l.wc<b.l.wc?-1:a.l.wc>b.l.wc?1:a.n-b.n).map(({l,n})=>{const s=schedule(ds,l.wc,l.mat,+l.qty);
+    return[orderNo(l.wc,ds,n),l.wc,l.mat,String(+l.qty),ds,S.cfg.shiftStart,s.end,s.endT,l.pri||'Critical',l.fam||'N/A',l.ver||'VL01',l.type||'']});
+}
+// new numbers for the lines being entered: keep the old number when the line had one on the same work centre, else the next free one
+function assignNumbers(others,lines){
+  const used={},max={};const take=(w,n)=>{(used[w]=used[w]||new Set()).add(n);max[w]=Math.max(max[w]||0,n)};
+  others.forEach(x=>take(x.l.wc,x.n));
+  const out=lines.map(l=>{if(l.n>0&&l.nwc===l.wc&&!used[l.wc]?.has(l.n)){take(l.wc,l.n);return l.n}return 0});
+  return out.map((n,i)=>{if(n)return n;const w=lines[i].wc;n=(max[w]||0)+1;take(w,n);return n});
 }
 
 // ================= departments =================
@@ -130,32 +149,23 @@ function routedWcs(mat,dep=curDept()){ // work centres that make the item: machi
 }
 function autoWc(row){if(!row.mat){row.wc='';return}const c=routedWcs(row.mat);if(!row.wcSet||!row.wc)row.wc=c[0]||'';}
 const qn=v=>{const n=+String(v??'').replace(/[, ]/g,'');return n>0?n:0};
-function loadPlan(){
-  const dep=curDept();S.rows=[];if(!dep){renderPlan();return}
-  const key=r=>r.mat+'|'+r.wc,map=new Map();
-  (S.rowsets[dep.id]?.rows||[]).forEach(r=>{const x={...newRow(r.mat),...r,q:{},wcSet:!!r.wcSet};autoWc(x);if(!map.has(key(x)))map.set(key(x),x)});
-  days().forEach(d=>(S.plans[pid(d,dep.id)]?.lines||[]).forEach(l=>{const k=l.mat+'|'+l.wc;let x=map.get(k);
-    if(!x){x={...newRow(l.mat),wc:l.wc,wcSet:true,pri:l.pri||'Critical',fam:l.fam||'N/A',ver:l.ver||'VL01',type:l.type||''};map.set(k,x)}
-    x.q[d]=(x.q[d]||0)+(+l.qty)}));
-  S.rows=[...map.values()];
-  for(let i=0;i<3||S.rows.length<8;i++)S.rows.push(newRow());
+function loadPlan(){ // a fresh, empty matrix. Saved entries are listed below it.
+  S.edit=null;S.rows=[];for(let i=0;i<8;i++)S.rows.push(newRow());
   S.dirty=false;closeSug();renderPlan();
 }
 function setDirty(){S.dirty=true;renderStatus()}
 function renderStatus(){
-  const dep=curDept(),ds=days(),saved=ds.map(d=>S.plans[pid(d,dep?.id)]).filter(Boolean);
-  const last=saved.sort((a,b)=>(b.savedAt||0)-(a.savedAt||0))[0],e=$('status');
+  const e=$('status'),n=sessions().length;
   e.className=S.dirty?'dirty':'';
-  e.textContent=S.dirty?'Unsaved changes':last?`${saved.length} of ${ds.length} days saved · last ${new Date(last.savedAt).toLocaleString()}${last.savedBy?' by '+last.savedBy:''}`:'Nothing saved for these dates yet';
-  $('revert').disabled=!S.dirty;
+  e.textContent=(S.edit?`Editing the entry saved ${fmtAt(S.edit.at)}${S.edit.by?' by '+S.edit.by:''}`+(S.dirty?' · unsaved changes':''):S.dirty?'Unsaved entry':n?`New entry · ${n} saved below`:'New entry · nothing saved for these dates yet');
+  $('revert').disabled=!S.dirty&&!S.edit;$('save').textContent=S.edit?'Save changes':'Save plan';
 }
 // lines for one date, in row order
-const linesFor=d=>S.rows.filter(r=>r.mat&&r.wc&&qn(r.q[d])).map(r=>({wc:r.wc,mat:r.mat,qty:qn(r.q[d]),pri:r.pri,fam:r.fam||'N/A',ver:r.ver||'VL01',type:r.type||''}));
+const linesFor=d=>S.rows.map((r,i)=>({r,i})).filter(({r})=>r.mat&&r.wc&&qn(r.q[d])).map(({r,i})=>({i,wc:r.wc,mat:r.mat,qty:qn(r.q[d]),pri:r.pri,fam:r.fam||'N/A',ver:r.ver||'VL01',type:r.type||'',n:r.ns?.[d]?.n||0,nwc:r.ns?.[d]?.wc||''}));
+const othersOn=(d,sid,swap)=>numbered(d,swap).filter(x=>!(sid&&x.dept===curDept()?.id&&x.l.sid===sid));
 function cellInfo(){ // {date:{rowIndex:{no,end,nr}}}
-  const out={};days().forEach(d=>{out[d]={};const seq={};
-    S.rows.map((r,i)=>({r,i})).filter(x=>x.r.mat&&x.r.wc&&qn(x.r.q[d])).sort((a,b)=>a.r.wc<b.r.wc?-1:a.r.wc>b.r.wc?1:a.i-b.i)
-      .forEach(({r,i})=>{seq[r.wc]=(seq[r.wc]||0)+1;const s=schedule(d,r.wc,r.mat,qn(r.q[d]));
-        out[d][i]={no:`${r.wc}-${yymmdd(d)}-${String(seq[r.wc]).padStart(3,'0')}`,end:`${s.end} ${s.endT}`,nr:!s.m,cap:!!s.cap}})});
+  const out={};days().forEach(d=>{out[d]={};const ls=linesFor(d);if(!ls.length)return;const ns=assignNumbers(othersOn(d,S.edit?.sid),ls);
+    ls.forEach((l,k)=>{const s=schedule(d,l.wc,l.mat,l.qty);out[d][l.i]={no:orderNo(l.wc,d,ns[k]),end:`${s.end} ${s.endT}`,nr:!s.m,cap:!!s.cap}})});
   return out;
 }
 function wcCell(r,i){
@@ -180,7 +190,7 @@ function renderPlan(){
   const body=S.rows.map((r,i)=>rowHtml(r,i,ds,info)).join('');
   const foot=`<tfoot><tr><td class="it" style="text-align:start">Day total</td><td></td><td></td>${ds.map(d=>{const t=S.rows.reduce((a,r)=>a+(r.mat?qn(r.q[d]):0),0);return`<td class="${isOff(d)?'off':''}">${t?t.toLocaleString():''}</td>`}).join('')}<td>${S.rows.reduce((a,r)=>a+(r.mat?ds.reduce((b,d)=>b+qn(r.q[d]),0):0),0).toLocaleString()}</td><td></td></tr></tfoot>`;
   $('mx').innerHTML=head+`<tbody>${body}</tbody>`+foot;
-  renderMatList();renderStatus();renderKpis(info);
+  renderMatList();renderStatus();renderKpis(info);renderSessions();
 }
 function renderKpis(info=cellInfo()){
   const all=Object.values(info).flatMap(o=>Object.values(o));let last='';all.forEach(c=>{if(c.end>last)last=c.end});
@@ -205,7 +215,7 @@ function renderMatList(){
   for(const [m,r] of Object.entries(S.rout)){for(const w in r)if(ws.has(w)){out.push(m);break}if(out.length>=4000)break}
   dl.innerHTML=out.sort().map(k=>`<option value="${esc(k)}">${esc(S.desc[k]||'')}</option>`).join('');
 }
-function setItem(i,mat){const r=S.rows[i];mat=mat.trim().toUpperCase();if(r.mat===mat)return false;r.mat=mat;r.wcSet=false;autoWc(r);const j=S.rows.findIndex((x,k)=>k!==i&&x.mat===mat&&mat);if(j>=0)toast(`${mat} is already in row ${j+1}. Both rows will become separate orders.`);return true}
+function setItem(i,mat){const r=S.rows[i];mat=mat.trim().toUpperCase();if(r.mat===mat)return false;r.mat=mat;r.wcSet=false;delete r.ns;autoWc(r);const j=S.rows.findIndex((x,k)=>k!==i&&x.mat===mat&&mat);if(j>=0)toast(`${mat} is already in row ${j+1}. Both rows will become separate orders.`);return true}
 function rowEl(i){return $('mx').tBodies[0].rows[i]}
 $('mx').addEventListener('input',e=>{
   const t=e.target;
@@ -257,32 +267,92 @@ function addRow(focus=true){
 $('add').onclick=$('addTop').onclick=()=>addRow(true);
 $('dropEmpty').onclick=()=>{S.rows=S.rows.filter(r=>r.mat);if(!S.rows.length)S.rows.push(newRow());renderPlan();setDirty()};
 $('revert').onclick=loadPlan;
-async function savePlan(){
+// Writes one entry. Only the dates in `dates` are touched, and only this entry's lines on them, so entries saved at the same moment by others are kept.
+async function writeEntry(dep,ent,dates,linesOn){
+  const ids=dates.map(d=>pid(d,dep.id)),dateOf=Object.fromEntries(dates.map(d=>[pid(d,dep.id),d]));
+  let out;try{out=await store.tx('plans',ids,(id,cur)=>{
+    const d=dateOf[id],all=othersOn(d,ent.sid,{[id]:cur}),mine=linesOn(d),ns=assignNumbers(all,mine);
+    const keep=all.filter(x=>x.id===id).map(x=>({...x.l,n:x.n}));
+    const add=mine.map((l,k)=>({wc:l.wc,mat:l.mat,qty:l.qty,pri:l.pri,fam:l.fam,ver:l.ver,type:l.type,sid:ent.sid,at:ent.at,by:ent.by,n:ns[k]}));
+    const lines=[...keep,...add];return lines.length?{date:d,dept:dep.id,lines,savedAt:Date.now(),savedBy:ent.by}:null;
+  })}catch(e){toast('Not saved: '+(e?.message||e));return false}
+  for(const [id,doc] of Object.entries(out))if(doc)S.plans[id]=doc;else delete S.plans[id];
+  return true;
+}
+let saving=false;
+async function savePlan(){ // returns the saved entry's id
   const dep=curDept();if(!dep){toast('Add a group in Setup first');return false}
+  if(saving)return false;
   document.activeElement?.dispatchEvent?.(new Event('change',{bubbles:true}));
-  const bad=S.rows.filter(r=>r.mat&&!r.wc&&days().some(d=>qn(r.q[d])));
+  const ds=days(),hasQ=r=>ds.some(d=>qn(r.q[d]));
+  const noItem=S.rows.findIndex(r=>!r.mat&&hasQ(r));if(noItem>=0){toast(`Row ${noItem+1} has a quantity but no item code`);return false}
+  const bad=S.rows.filter(r=>r.mat&&!r.wc&&hasQ(r));
   if(bad.length){toast(`Pick a work centre for ${bad.map(r=>r.mat).slice(0,3).join(', ')}${bad.length>3?'…':''} first`);return false}
-  const who=$('who').value.trim().slice(0,60),now=Date.now();let ok=true;
-  for(const d of days()){const lines=linesFor(d),k=pid(d,dep.id);
-    if(lines.length){const doc={date:d,dept:dep.id,lines,savedAt:now,savedBy:who};ok=ok&&await put('plans',k,doc);if(ok)S.plans[k]=doc}
-    else if(S.plans[k]){ok=ok&&await drop('plans',k);if(ok)delete S.plans[k]}}
-  const rows=S.rows.filter(r=>r.mat).map(r=>({mat:r.mat,wc:r.wc,wcSet:!!r.wcSet,pri:r.pri,fam:r.fam,ver:r.ver,type:r.type}));
-  ok=ok&&await put('rowsets',dep.id,{rows,savedAt:now});
-  if(ok){S.rowsets[dep.id]={rows};S.dirty=false;renderStatus();toast(`Saved ${deptLabel(dep)}, ${days()[0]} to ${days().at(-1)}`)}
-  return ok;
+  if(!S.rows.some(r=>r.mat&&hasQ(r))){toast(S.edit?'No quantities left. Use Delete on the entry below to remove it.':'Enter an item and a quantity first');return false}
+  const now=Date.now(),who=$('who').value.trim().slice(0,60),old=S.edit;
+  const ent=old?{sid:old.sid,at:old.at,by:old.by||who}:{sid:'s'+now.toString(36)+Math.random().toString(36).slice(2,6),at:now,by:who};
+  const lines=Object.fromEntries(ds.map(d=>[d,linesFor(d)])),had=new Set(old?sessionLines(old.sid).map(x=>x.d):[]);
+  saving=true;$('save').disabled=$('saveDl').disabled=true;
+  const ok=await writeEntry(dep,ent,ds.filter(d=>lines[d].length||had.has(d)),d=>lines[d]);
+  saving=false;$('save').disabled=$('saveDl').disabled=false;
+  if(!ok)return false;
+  S.open.add(ent.sid);loadPlan();toast(old?'Changes saved':`Saved to ${deptLabel(dep)}. It is listed below.`);
+  return ent.sid;
 }
 $('save').onclick=savePlan;
-$('saveDl').onclick=async()=>{
-  if(!await savePlan())return;const dep=curDept();
-  const rows=days().flatMap(d=>orderRows(d,linesFor(d)));
-  if(!rows.length)return toast('No quantities entered for these dates');
+function pickEntry(sid){
+  const by={};sessionLines(sid).forEach(x=>(by[x.d]=by[x.d]||[]).push(x));
+  const rows=Object.keys(by).sort().flatMap(d=>orderRows(d,by[d]));if(!rows.length)return;
   let sel=rows;
-  $('pickTitle').textContent=`${deptLabel(dep)}: lines for the CSV`;
+  $('pickTitle').textContent=`${deptLabel(curDept())}: lines for the CSV`;
   pickList($('pickT'),rows,new Set(),s=>{sel=s;$('pickSum').textContent=`${s.length} of ${rows.length} orders ticked`;$('pickDl').disabled=!s.length});
   $('pickDl').onclick=()=>{downloadCsv(sel,`Production Orders - ${iso(new Date())}.csv`);$('pickDlg').close()};
   $('pickDlg').showModal();
-};
+}
+$('saveDl').onclick=async()=>{const sid=await savePlan();if(sid)pickEntry(sid)};
 $('pickX').onclick=()=>$('pickDlg').close();
+
+// ================= saved entries, one dropdown each =================
+const fmtAt=t=>t?new Date(t).toLocaleString([], {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'earlier';
+const fmtD=d=>parseD(d).toLocaleDateString([], {day:'numeric',month:'short'});
+function sessionLines(sid,dep=curDept()){ // every line of one entry, on all its dates
+  const ds=[...new Set(Object.values(S.plans).filter(p=>p.dept===dep?.id&&(p.lines||[]).some(l=>normLine(l,p).sid===sid)).map(p=>p.date))].sort();
+  return ds.flatMap(d=>numbered(d).filter(x=>x.dept===dep.id&&x.l.sid===sid).map(x=>({...x,d})));
+}
+function sessions(){ // entries of this group with something on the dates shown, newest first
+  const dep=curDept(),seen=new Map();if(!dep)return[];
+  days().forEach(d=>{const p=S.plans[pid(d,dep.id)];(p?.lines||[]).forEach(l=>{if(!validL(l))return;const x=normLine(l,p);if(!seen.has(x.sid))seen.set(x.sid,{sid:x.sid,at:x.at,by:x.by})})});
+  return[...seen.values()].sort((a,b)=>b.at-a.at);
+}
+function renderSessions(){
+  const list=sessions();
+  $('sessList').innerHTML=list.map(s=>{
+    const ls=sessionLines(s.sid),ds=[...new Set(ls.map(x=>x.d))].sort(),m=new Map();
+    ls.forEach(x=>{const k=x.l.mat+'|'+x.l.wc;if(!m.has(k))m.set(k,{mat:x.l.mat,wc:x.l.wc,pri:x.l.pri,q:{}});const q=m.get(k).q;q[x.d]=(q[x.d]||0)+(+x.l.qty)});
+    const tot=ls.reduce((a,x)=>a+(+x.l.qty),0),range=ds.length>1?`${fmtD(ds[0])} to ${fmtD(ds.at(-1))}`:fmtD(ds[0]);
+    return`<details class="sess" data-sid="${esc(s.sid)}"${S.open.has(s.sid)?' open':''}><summary><b>${esc(fmtAt(s.at))}</b>${s.by?' · '+esc(s.by):''} · for ${esc(range)} · ${ls.length} order${ls.length===1?'':'s'} · ${tot.toLocaleString()} pcs${S.edit?.sid===s.sid?' · <b>being edited above</b>':''}</summary>
+      <div class="scroll"><table><thead><tr><th>Item</th><th>Description</th><th>Work centre</th><th>Priority</th>${ds.map(d=>`<th class="num">${DOW[parseD(d).getDay()]} ${d.slice(5).replace('-','/')}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>${[...m.values()].map(r=>`<tr><td><b>${esc(r.mat)}</b></td><td class="small">${esc(S.desc[r.mat]||'')}</td><td class="small">${esc(r.wc)}${S.wcName[r.wc]?' · '+esc(S.wcName[r.wc]):''}</td><td class="small">${esc(r.pri||'')}</td>${ds.map(d=>`<td class="num">${r.q[d]?r.q[d].toLocaleString():''}</td>`).join('')}<td class="num"><b>${Object.values(r.q).reduce((a,b)=>a+b,0).toLocaleString()}</b></td></tr>`).join('')}</tbody></table></div>
+      <div class="acts"><button data-act="edit">Edit</button><button data-act="csv">Download CSV</button><button data-act="del">Delete</button></div></details>`}).join('')||'<p class="small muted" style="margin:0">Nothing saved for this group on these dates yet.</p>';
+}
+$('sessList').addEventListener('toggle',e=>{const s=e.target.dataset?.sid;if(s)e.target.open?S.open.add(s):S.open.delete(s)},true);
+function editEntry(sid){
+  const ls=sessionLines(sid);if(!ls.length||!guard())return;
+  const ds=ls.map(x=>x.d).sort(),span=Math.round((parseD(ds.at(-1))-parseD(ds[0]))/864e5)+1;
+  if(!(ds[0]>=S.date&&ds.at(-1)<=days().at(-1))){S.date=ds[0];$('date').value=S.date;if(span>S.ndays){S.ndays=span<=7?7:span<=14?14:31;$('ndays').value=String(S.ndays)}}
+  const rows=[];ls.forEach(x=>{const l=x.l;let r=rows.find(r=>r.mat===l.mat&&r.wc===l.wc&&r.q[x.d]==null);
+    if(!r){r={...newRow(l.mat),wc:l.wc,wcSet:true,pri:l.pri||'Critical',fam:l.fam||'N/A',ver:l.ver||'VL01',type:l.type||'',ns:{}};rows.push(r)}
+    r.q[x.d]=+l.qty;r.ns[x.d]={n:x.n,wc:l.wc}});
+  S.edit={sid,at:ls[0].l.at,by:ls[0].l.by};S.rows=[...rows,newRow(),newRow()];S.dirty=false;closeSug();renderPlan();
+  $('mxWrap').closest('.panel').scrollIntoView({behavior:'smooth',block:'start'});
+}
+$('sessList').addEventListener('click',async e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;const sid=b.closest('[data-sid]').dataset.sid,act=b.dataset.act;
+  if(act==='csv')return pickEntry(sid);
+  if(act==='edit')return editEntry(sid);
+  if(!b.dataset.armed){b.dataset.armed=1;b.textContent='Press again to delete';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Delete'}},5000);return}
+  b.disabled=true;const dates=[...new Set(sessionLines(sid).map(x=>x.d))];
+  if(await writeEntry(curDept(),{sid,at:0,by:''},dates,()=>[])){S.open.delete(sid);if(S.edit?.sid===sid)loadPlan();else{renderSessions();renderStatus()}toast('Entry deleted')}else b.disabled=false;
+});
 let armed=0;
 function guard(){if(!S.dirty)return true;if(Date.now()-armed<5000){armed=0;return true}armed=Date.now();toast('Unsaved changes. Save, or repeat within 5 s to discard them.');return false}
 $('plant').onchange=e=>{if(!guard())return e.target.value=S.plant;S.plant=e.target.value;ls.set('plant',S.plant);S.dept=S.depts.find(d=>plantOf(d)===S.plant)?.id||'';ls.set('dept',S.dept);renderDeptSelect();loadPlan()};
@@ -305,11 +375,14 @@ $('sugBtn').onclick=async()=>{
       if(routedHere(c)){need[c]=need[c]||{};need[c][d]=(need[c][d]||0)+r;(from[c]=from[c]||new Set()).add(root)}
       if(bom[c])walk(c,r,root,depth+1)}};
     (p.lines||[]).forEach(l=>walk(l.mat,+l.qty,l.mat,0))}));
+  // the matrix starts empty, so take off what this group has already saved for these dates (except the entry being edited)
+  ds.forEach(d=>numbered(d).filter(x=>x.dept===dep.id&&x.l.sid!==S.edit?.sid).forEach(x=>{const q=need[x.l.mat];if(q?.[d])q[d]=Math.max(0,Math.ceil(q[d]-1e-9)-(+x.l.qty))}));
+  for(const [m,q] of Object.entries(need)){for(const d in q)if(!q[d])delete q[d];if(!Object.keys(q).length)delete need[m]}
   S.sug=Object.entries(need).map(([m,q])=>({mat:m,wc:routedWcs(m,dep)[0]||'',q:Object.fromEntries(Object.entries(q).map(([d,v])=>[d,Math.ceil(v-1e-9)])),from:[...from[m]]}))
     .sort((a,b)=>a.wc<b.wc?-1:a.wc>b.wc?1:a.mat<b.mat?-1:1);
   $('sugSum').textContent=nsrc?`${S.sug.length} components from ${nsrc} saved group-day plans`:'No other group has saved plans for these dates yet';
   $('sugT').innerHTML=`<thead><tr><th><input type="checkbox" class="cb" id="sugAll" checked aria-label="Select all"></th><th>Item</th><th>Work centre</th><th>Description</th>${ds.map(d=>`<th class="num">${d.slice(5).replace('-','/')}</th>`).join('')}<th>Used in</th></tr></thead><tbody>`+
-    (S.sug.map((s,i)=>`<tr><td><input type="checkbox" class="cb" data-s="${i}" checked aria-label="Select ${esc(s.mat)}"></td><td><b>${esc(s.mat)}</b></td><td>${esc(s.wc)}</td><td class="small">${esc(S.desc[s.mat]||'')}</td>${ds.map(d=>`<td class="num">${s.q[d]?s.q[d].toLocaleString():''}</td>`).join('')}<td class="small muted">${esc(s.from.slice(0,3).join(', '))}${s.from.length>3?' +'+(s.from.length-3):''}</td></tr>`).join('')||`<tr><td colspan="${5+ds.length}" class="muted">Nothing in those plans is made on this group's work centres.</td></tr>`)+'</tbody>';
+    (S.sug.map((s,i)=>`<tr><td><input type="checkbox" class="cb" data-s="${i}" checked aria-label="Select ${esc(s.mat)}"></td><td><b>${esc(s.mat)}</b></td><td>${esc(s.wc)}</td><td class="small">${esc(S.desc[s.mat]||'')}</td>${ds.map(d=>`<td class="num">${s.q[d]?s.q[d].toLocaleString():''}</td>`).join('')}<td class="small muted">${esc(s.from.slice(0,3).join(', '))}${s.from.length>3?' +'+(s.from.length-3):''}</td></tr>`).join('')||`<tr><td colspan="${5+ds.length}" class="muted">Nothing more to add: those plans need no parts from this group's work centres, or they are already saved.</td></tr>`)+'</tbody>';
   $('sugAll').onchange=e=>document.querySelectorAll('#sugT [data-s]').forEach(c=>c.checked=e.target.checked);
 };
 $('sugAdd').onclick=()=>{
@@ -333,8 +406,8 @@ function renderExport(){
 }
 function exportRows(){
   const f=$('exFrom').value,t=$('exTo').value,deps=new Set(exDepts());if(!f||!t)return[];
-  const by={};Object.values(S.plans).forEach(p=>{if(p.date>=f&&p.date<=t&&deps.has(p.dept))(by[p.date]=by[p.date]||[]).push(...(p.lines||[]))});
-  return Object.keys(by).sort().flatMap(d=>orderRows(d,by[d]));
+  const ds=[...new Set(Object.values(S.plans).map(p=>p.date))].filter(d=>d>=f&&d<=t).sort();
+  return ds.flatMap(d=>orderRows(d,numbered(d).filter(x=>deps.has(x.dept))));
 }
 const csvText=rows=>[HEAD,...rows].map(r=>r.map(v=>/[",\r\n]/.test(v)?'"'+String(v).replace(/"/g,'""')+'"':v).join(',')).join('\r\n')+'\r\n';
 // Tick list of order lines. Everything starts ticked; `off` holds the lines the user unticked. Order numbers do not change when lines are unticked.
@@ -402,12 +475,11 @@ $('fbClear').onclick=()=>{localStorage.removeItem('ipo.fbcfg');location.reload()
 // Copies this browser's old plans to Firebase. Plans saved under a department that no longer exists go to the group owning each work centre.
 // Anything already saved in Firebase is left as it is.
 $('fbPush').onclick=async()=>{
-  const L=c=>ls.get('db.'+c,{}),out={config:{},overrides:L('overrides'),plans:{},rowsets:{}},have={config:{},overrides:S.ov,plans:S.plans,rowsets:S.rowsets};let lost=0,n=0,skip=0;
+  const L=c=>ls.get('db.'+c,{}),out={config:{},overrides:L('overrides'),plans:{}},have={config:{},overrides:S.ov,plans:S.plans};let lost=0,n=0,skip=0;
   const home=(dept,wc)=>deptOf(dept)?dept:wcDepts(wc)[0]?.id;
   for(const [id,d] of Object.entries(L('config')))if(id==='main'||id==='machines')out.config[id]=d;
   if(S.machines)have.config.machines=1;if(S.cfgSaved)have.config.main=1;
-  for(const p of Object.values(L('plans')))for(const l of p.lines||[]){const dep=home(p.dept,l.wc);if(!dep){lost++;continue}const k=pid(p.date,dep);(out.plans[k]=out.plans[k]||{date:p.date,dept:dep,lines:[],savedAt:p.savedAt||Date.now(),savedBy:p.savedBy||''}).lines.push(l)}
-  for(const [id,r] of Object.entries(L('rowsets')))for(const x of r.rows||[]){const dep=home(id,x.wc);if(dep)(out.rowsets[dep]=out.rowsets[dep]||{rows:[],savedAt:Date.now()}).rows.push(x)}
+  for(const p of Object.values(L('plans')))for(const l of p.lines||[]){const dep=home(p.dept,l.wc);if(!dep){lost++;continue}const k=pid(p.date,dep);(out.plans[k]=out.plans[k]||{date:p.date,dept:dep,lines:[],savedAt:p.savedAt||Date.now(),savedBy:p.savedBy||''}).lines.push(normLine(l,p))}
   for(const [c,m] of Object.entries(out))for(const [id,d] of Object.entries(m)){if(have[c][id]){skip++;continue}if(!await put(c,id,d))return;n++}
   toast((n?`${n} records copied to Firebase`:'Nothing new to copy')+(skip?`, ${skip} already there and left unchanged`:'')+(lost?`, ${lost} lines skipped: work centre not in any group`:''));
 };
@@ -450,8 +522,8 @@ $('ordFile').onchange=async e=>{
   rows.forEach(r=>{const wc=(r[I.wc]||'').trim().toUpperCase(),m=(r[I.m]||'').trim(),q=+r[I.q],sd=(r[I.sd]||'').trim();if(!wc||!m||!(q>0)||!/^\d{4}-\d\d-\d\d$/.test(sd))return;
     const dep=wcDepts(wc)[0];if(!dep){unknown.add(wc);return}
     const k=pid(sd,dep.id);(plans[k]=plans[k]||{date:sd,dept:dep.id,lines:[]}).lines.push({wc,mat:m,qty:q,pri:(I.p>=0&&r[I.p])||'Critical',fam:(I.f>=0&&r[I.f])||'N/A',ver:(I.v>=0&&r[I.v])||'VL01',type:(I.t>=0&&r[I.t])||''})});
-  let n=0;const who=$('who').value.trim().slice(0,60)||'CSV import';
-  for(const [k,p] of Object.entries(plans)){if(!await put('plans',k,{...p,savedAt:Date.now(),savedBy:who}))break;n++}
+  let n=0;const at=Date.now(),who=$('who').value.trim().slice(0,60)||'CSV import';
+  for(const [k,p] of Object.entries(plans)){if(!await put('plans',k,{...p,savedAt:at,savedBy:who}))break;n++}
   $('ordMsg').textContent=`Saved ${n} group-day plans.`+(unknown.size?` Work centres not in any group (skipped): ${[...unknown].join(', ')}.`:'');
   e.target.value='';
 };
@@ -459,7 +531,7 @@ $('ordFile').onchange=async e=>{
 // ================= store helpers =================
 async function put(c,id,data){try{await store.set(c,id,data);return true}catch(e){toast('Not saved: '+(e?.message||e));return false}}
 async function drop(c,id){try{await store.del(c,id);return true}catch(e){toast('Not deleted: '+(e?.message||e));return false}}
-function renderAll(){renderDeptSelect();if(!S.dirty)loadPlan();else renderPlan();if(!$('vExport').hidden)renderExport();if(!$('vSetup').hidden)renderSetup()}
+function renderAll(){renderDeptSelect();if(!S.dirty&&!S.edit)loadPlan();else renderPlan();if(!$('vExport').hidden)renderExport();if(!$('vSetup').hidden)renderSetup()}
 
 // ================= tabs & init =================
 function show(v){document.querySelectorAll('nav button').forEach(x=>x.setAttribute('aria-selected',x.dataset.v===v));
@@ -488,8 +560,7 @@ addEventListener('beforeunload',e=>{if(S.dirty){e.preventDefault();e.returnValue
   store.watch('config',m=>{S.cfgSaved=!!m.main;if(m.main)S.cfg={...S.cfg,...m.main};S.machines=m.machines?.map||null;S.mach=machineMap();if(!$('vSetup').hidden)renderMachines();renderAll()},err);
   store.watch('depts',m=>{const l=Object.entries(m).map(([id,d])=>({id,...d})).sort((a,b)=>(a.order??0)-(b.order??0));deptsFromStore=l.length>0;S.depts=l.length?l:defaultDepts();renderAll()},err);
   store.watch('overrides',m=>{const o={};for(const [w,d] of Object.entries(m))o[w]=d.items||{};S.ov=o;S.dirty?softRefresh():renderAll()},err);
-  store.watch('plans',m=>{S.plans=m;S.dirty?renderStatus():renderAll();if(!$('vExport').hidden)buildExport()},err);
-  store.watch('rowsets',m=>{S.rowsets=m;if(!S.dirty)renderAll()},err);
+  store.watch('plans',m=>{S.plans=m;renderSessions();renderStatus();if(!$('vExport').hidden)buildExport()},err);
   const v=location.hash.slice(1);if(['export','setup'].includes(v))show(v);
 })();
 }
