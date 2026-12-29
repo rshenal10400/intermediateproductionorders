@@ -265,8 +265,13 @@ $('saveDl').onclick=async()=>{
   if(!await savePlan())return;const dep=curDept();
   const rows=days().flatMap(d=>orderRows(d,linesFor(d)));
   if(!rows.length)return toast('No quantities entered for these dates');
-  downloadCsv(rows,`Production Orders - ${iso(new Date())}.csv`);
+  let sel=rows;
+  $('pickTitle').textContent=`${deptLabel(dep)}: lines for the CSV`;
+  pickList($('pickT'),rows,new Set(),s=>{sel=s;$('pickSum').textContent=`${s.length} of ${rows.length} orders ticked`;$('pickDl').disabled=!s.length});
+  $('pickDl').onclick=()=>{downloadCsv(sel,`Production Orders - ${iso(new Date())}.csv`);$('pickDlg').close()};
+  $('pickDlg').showModal();
 };
+$('pickX').onclick=()=>$('pickDlg').close();
 let armed=0;
 function guard(){if(!S.dirty)return true;if(Date.now()-armed<5000){armed=0;return true}armed=Date.now();toast('Unsaved changes. Save, or repeat within 5 s to discard them.');return false}
 $('plant').onchange=e=>{if(!guard())return e.target.value=S.plant;S.plant=e.target.value;ls.set('plant',S.plant);S.dept=S.depts.find(d=>plantOf(d)===S.plant)?.id||'';ls.set('dept',S.dept);renderDeptSelect();loadPlan()};
@@ -321,17 +326,28 @@ function exportRows(){
   return Object.keys(by).sort().flatMap(d=>orderRows(d,by[d]));
 }
 const csvText=rows=>[HEAD,...rows].map(r=>r.map(v=>/[",\r\n]/.test(v)?'"'+String(v).replace(/"/g,'""')+'"':v).join(',')).join('\r\n')+'\r\n';
+// Tick list of order lines. Everything starts ticked; `off` holds the lines the user unticked. Order numbers do not change when lines are unticked.
+const lineKey=r=>[r[0],r[2],r[3]].join('|');
+function pickList(table,rows,off,changed){
+  const upd=()=>{const n=rows.filter(r=>!off.has(lineKey(r))).length,all=table.querySelector('[data-all]');if(all){all.checked=n===rows.length&&n>0;all.indeterminate=n>0&&n<rows.length}changed(rows.filter(r=>!off.has(lineKey(r))))};
+  table.innerHTML=`<thead><tr><th><input type="checkbox" class="cb" data-all aria-label="Tick all lines"></th>${HEAD.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>`+rows.map((r,i)=>`<tr${off.has(lineKey(r))?' class="unp"':''}><td><input type="checkbox" class="cb" data-l="${i}"${off.has(lineKey(r))?'':' checked'} aria-label="Include ${esc(r[0])}"></td>${r.map((c,j)=>`<td class="${j===3?'num':''}">${esc(c)}</td>`).join('')}</tr>`).join('')+'</tbody>';
+  const set=(c,i)=>{const k=lineKey(rows[i]);c.checked?off.delete(k):off.add(k);c.closest('tr').classList.toggle('unp',!c.checked)};
+  table.onchange=e=>{const t=e.target;if(t.dataset.all!=null)table.querySelectorAll('[data-l]').forEach(c=>{c.checked=t.checked;set(c,+c.dataset.l)});else if(t.dataset.l!=null)set(t,+t.dataset.l);upd()};
+  upd();
+}
+const exLineOff=new Set();
 function buildExport(){
   const f=$('exFrom').value,t=$('exTo').value,days=[];
   if(f&&t&&f<=t)for(let d=f;d<=t&&days.length<62;d=addD(d,1))days.push(d);
   const deps=S.depts.filter(d=>exDepts().includes(d.id));
   $('cov').innerHTML=`<tr><th style="text-align:start">Group</th>${days.map(d=>`<th>${DOW[parseD(d).getDay()].slice(0,2)}<br>${d.slice(8)}</th>`).join('')}</tr>`+
     deps.map(dp=>`<tr><th style="text-align:start;white-space:normal">${esc(deptLabel(dp))}</th>${days.map(d=>{const p=S.plans[pid(d,dp.id)];return p?`<td class="y">${(p.lines||[]).length}</td>`:'<td class="muted">·</td>'}).join('')}</tr>`).join('');
-  const rows=exportRows();S.exRows=rows;
-  const nr=rows.filter(r=>!mpc(r[1],r[2])).length;
-  $('exSum').textContent=rows.length?`${rows.length} orders · ${new Set(rows.map(r=>r[1])).size} work centres${nr?` · ${nr} without a run rate (end = start)`:''}`:'No saved orders in this range';
-  $('prev').innerHTML=`<tr>${HEAD.map(h=>`<th>${esc(h)}</th>`).join('')}</tr>`+rows.slice(0,300).map(r=>`<tr>${r.map((c,i)=>`<td class="${i===3?'num':''}">${esc(c)}</td>`).join('')}</tr>`).join('')+(rows.length>300?`<tr><td colspan="12" class="muted">… ${rows.length-300} more rows in the file</td></tr>`:'');
-  $('exDl').disabled=$('exCopy').disabled=!rows.length;
+  const rows=exportRows();
+  pickList($('prev'),rows,exLineOff,sel=>{
+    S.exRows=sel;const nr=sel.filter(r=>!mpc(r[1],r[2])).length;
+    $('exSum').textContent=rows.length?`${sel.length} of ${rows.length} orders ticked · ${new Set(sel.map(r=>r[1])).size} work centres${nr?` · ${nr} without a run rate (end = start)`:''}`:'No saved orders in this range';
+    $('exDl').disabled=$('exCopy').disabled=!sel.length;
+  });
 }
 $('exDepts').addEventListener('change',()=>{exRemember();buildExport()});
 const exAll=v=>{document.querySelectorAll('#exDepts input').forEach(c=>c.checked=v);exRemember();buildExport()};

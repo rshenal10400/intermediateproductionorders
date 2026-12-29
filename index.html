@@ -72,7 +72,10 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 #tl .b.nr{background:var(--red)}
 #cov td,#cov th{text-align:center;font-size:13px;padding:4px}
 #cov td.y{background:var(--ink);color:var(--bg);font-weight:600}
-#prev td{font-size:13px;white-space:nowrap}
+#prev td,#pickT td{font-size:13px;white-space:nowrap}
+#prev .unp td,#pickT .unp td{opacity:.45}
+#pickDlg{width:min(1240px,94vw);background:var(--pn);color:inherit;border:1px solid var(--ln);border-radius:4px;padding:16px}
+#pickDlg::backdrop{background:rgba(0,0,0,.5)}
 #sugT td{font-size:14px}
 .banner{background:var(--red);color:#fff;padding:10px 16px;font-size:14px}
 .banner button{min-height:32px;margin-left:8px;border-color:#fff;background:transparent;color:#fff}
@@ -175,6 +178,7 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
   <section class="panel">
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px"><h2 style="margin:0">Production orders CSV</h2><span id="exSum" class="small muted"></span></div>
     <div class="acts" style="margin:0 0 12px"><button id="exDl" class="pri">Download CSV</button><button id="exCopy">Copy CSV</button><span id="exMsg" class="small" style="align-self:center"></span></div>
+    <p class="small muted" style="margin:0 0 8px">Every line starts ticked. Untick the ones you do not want in the CSV; they stay in the saved plan.</p>
     <div class="scroll"><table id="prev"></table></div>
   </section>
 </main>
@@ -230,9 +234,15 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
     <p id="ordMsg" class="small"></p>
   </section>
 </main>
+<dialog id="pickDlg" aria-labelledby="pickTitle">
+  <h2 id="pickTitle"></h2>
+  <p class="small muted" style="margin:0 0 8px">The plan is saved. Untick any line you do not want in the CSV; it stays in the saved plan.</p>
+  <div class="scroll" style="max-height:60vh;overflow:auto"><table id="pickT"></table></div>
+  <div class="acts"><button id="pickDl" class="pri">Download CSV</button><button id="pickX">Close</button><span id="pickSum" class="small" style="align-self:center"></span></div>
+</dialog>
 <div id="toast" role="status"></div>
 <footer class="wrap small muted" style="padding:20px 16px 40px">Master data: routing, BOM and work-centre master files in <code>data/</code>. No accounts needed.</footer>
 
-<script src="app.js?v=11"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>
