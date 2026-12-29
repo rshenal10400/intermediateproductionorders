@@ -6,7 +6,7 @@
 <title>Intermediate production orders</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<script src="config.js?v=4"></script>
+<script src="config.js?v=5"></script>
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--pn:light-dark(#fff,#1f2327);--ink:light-dark(#0b0d0f,#eef1f3);--mu:light-dark(#56606a,#9aa4ad);--ln:light-dark(#b9c1c8,#30363c);--red:#e8251a;--off:light-dark(#eceff1,#26292d)}
 *{box-sizing:border-box;min-width:0}
@@ -90,11 +90,12 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
   <label class="small">Your name <input id="who" placeholder="optional" autocomplete="off"></label>
   <span id="conn">Loading…</span>
 </div></header>
-<div id="localBanner" class="banner" hidden>Plans are saved on this computer only. Connect Firebase in Setup so every department saves to the same place. <button data-goto="setup">Open Setup</button></div>
+<div id="localBanner" class="banner" hidden>Plans are saved on this computer only. Connect Firebase in Setup so every group saves to the same place. <button data-goto="setup">Open Setup</button></div>
 
 <main id="vPlan" class="wrap">
   <div class="bar1">
-    <label class="f">Department<select id="dept"></select></label>
+    <label class="f">Plant<select id="plant"></select></label>
+    <label class="f">Group<select id="dept"></select></label>
     <label class="f">From<input type="date" id="date"></label>
     <label class="f">Days<select id="ndays"><option>7</option><option>14</option><option>31</option></select></label>
     <button id="prevD" aria-label="Previous period">◀</button>
@@ -120,7 +121,7 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 
   <section class="panel" id="sugPanel" hidden>
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px"><h2 style="margin:0">Suggested from finished-good plans</h2><span id="sugSum" class="small muted"></span></div>
-    <p class="small muted" style="margin:0 0 8px">Takes the plans other departments saved for these dates and runs them through the BOM (all levels, alternative 1). It lists the components made on this department's work centres. Quantities are gross: stock is not netted off. Adding them replaces the quantities already in those cells.</p>
+    <p class="small muted" style="margin:0 0 8px">Takes the plans other groups saved for these dates and runs them through the BOM (all levels, alternative 1). It lists the components made on this group's work centres. Quantities are gross: stock is not netted off. Adding them replaces the quantities already in those cells.</p>
     <div class="scroll"><table id="sugT"></table></div>
     <div class="acts"><button id="sugAdd" class="pri">Add selected to plan</button><button id="sugClose">Close</button></div>
   </section>
@@ -159,15 +160,16 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 
 <main id="vExport" class="wrap" hidden>
   <div class="bar1">
+    <label class="f">Plant<select id="exPlant"></select></label>
     <label class="f">From<input type="date" id="exFrom"></label>
     <label class="f">To<input type="date" id="exTo"></label>
     <button id="exToday">Today only</button>
     <button id="exWeek">Next 7 days</button>
   </div>
-  <section class="panel"><h2>Departments</h2><div class="acts" style="margin:0 0 8px"><button id="exAllD">All</button><button id="exNoD">None</button></div><div class="chips" id="exDepts"></div></section>
+  <section class="panel"><h2>Groups</h2><div class="acts" style="margin:0 0 8px"><button id="exAllD">All</button><button id="exNoD">None</button></div><div class="chips" id="exDepts"></div></section>
   <section class="panel">
     <h2>Saved plans in this range</h2>
-    <p class="small muted" style="margin:0 0 8px">Order lines saved by each department for each day. A dot means nothing saved yet.</p>
+    <p class="small muted" style="margin:0 0 8px">Order lines saved by each group for each day. A dot means nothing saved yet.</p>
     <div class="scroll"><table id="cov"></table></div>
   </section>
   <section class="panel">
@@ -205,10 +207,10 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
     <div class="acts"><button id="mReset">Load defaults from machine names</button><button id="mSave" class="pri">Save machine list</button></div>
   </section>
   <section class="panel">
-    <h2>Departments and their work centres</h2>
-    <p class="small muted" style="margin:0 0 8px">Each department sees only its own work centres on the Plan tab. The defaults come from the work-centre master, grouped by plant and responsible person.</p>
-    <div class="scroll"><table id="deptT" class="stack"><thead><tr><th>Department</th><th>Work centres (comma separated)</th><th></th></tr></thead><tbody></tbody></table></div>
-    <div class="acts"><button id="dAdd">+ Add department</button><button id="dReset">Reset to defaults</button><button id="dSave" class="pri">Save departments</button></div>
+    <h2>Groups and their work centres</h2>
+    <p class="small muted" style="margin:0 0 8px">Each group sees only its own work centres on the Plan tab. The defaults come from the work-centre master: plant, then its group column. Plants with no group filled in are split by responsible person.</p>
+    <div class="scroll"><table id="deptT" class="stack"><thead><tr><th>Plant</th><th>Group</th><th>Work centres (comma separated)</th><th></th></tr></thead><tbody></tbody></table></div>
+    <div class="acts"><button id="dAdd">+ Add group</button><button id="dReset">Reset to defaults</button><button id="dSave" class="pri">Save groups</button></div>
   </section>
   <section class="panel">
     <h2>Run rates</h2>
@@ -223,7 +225,7 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
   </section>
   <section class="panel">
     <h2>Import an orders CSV</h2>
-    <p class="small muted" style="margin:0 0 8px">Loads a file in the same layout this page exports and saves its orders as department plans, replacing those departments' plans for the days in the file.</p>
+    <p class="small muted" style="margin:0 0 8px">Loads a file in the same layout this page exports and saves its orders as group plans, replacing those groups' plans for the days in the file.</p>
     <input type="file" id="ordFile" accept=".csv,text/csv">
     <p id="ordMsg" class="small"></p>
   </section>
@@ -231,6 +233,6 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 <div id="toast" role="status"></div>
 <footer class="wrap small muted" style="padding:20px 16px 40px">Master data: routing, BOM and work-centre master files in <code>data/</code>. No accounts needed.</footer>
 
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

@@ -42,7 +42,7 @@ function fbConfig(){const c=ls.get('fbcfg',null)||window.FIREBASE_CONFIG;return 
 // ================= state =================
 const S={cfg:{shiftStart:'07:30',hours:16,offDays:[0],holidays:[],eff:85},depts:[],ov:{},plans:{},
   rout:{},extra:{},mach:{},machines:null,bom:null,desc:{},type:{},wcs:[],wcName:{},
-  dept:ls.get('dept',''),date:iso(new Date()),ndays:ls.get('ndays',7),rows:[],rowsets:{},dirty:false,sug:[]};
+  plant:ls.get('plant',''),dept:ls.get('dept',''),date:iso(new Date()),ndays:ls.get('ndays',7),rows:[],rowsets:{},dirty:false,sug:[]};
 let store=null,deptsFromStore=false;
 
 // ================= scheduling =================
@@ -76,18 +76,25 @@ function orderRows(ds,lines){
 }
 
 // ================= departments =================
+// One group per plant + "group" column of the work-centre master. Plants without groups fall back to the responsible person.
 function defaultDepts(){
-  const g={};
-  S.wcs.forEach(w=>{const k=(w.plant||'X')+'|'+(w.hod||'');(g[k]=g[k]||[]).push(w.id)});
-  return Object.entries(g).sort().map(([k,ids],i)=>{const [p,h]=k.split('|');
-    return{id:('d_'+p+'_'+h).replace(/[^A-Za-z0-9_-]/g,'').toLowerCase(),name:`${p} ${PLANT[p]||''} · ${h||'unassigned'}`.replace(/\s+/g,' '),wcs:[...new Set(ids)],order:i}});
+  const g=new Map();
+  S.wcs.forEach(w=>{const p=w.plant||'X',n=w.group||w.hod||'Unassigned',k=p+'|'+n;if(!g.has(k))g.set(k,{plant:p,name:n,grouped:!!w.group,wcs:[]});g.get(k).wcs.push(w.id)});
+  return[...g.values()].sort((a,b)=>a.plant<b.plant?-1:a.plant>b.plant?1:0).map((d,i)=>({id:((d.grouped?'g_':'d_')+d.plant+'_'+d.name).replace(/[^A-Za-z0-9_-]/g,'').toLowerCase(),plant:d.plant,name:d.name,wcs:[...new Set(d.wcs)],order:i}));
 }
+const plantOf=d=>d?.plant||S.wcs.find(w=>(d?.wcs||[]).includes(w.id))?.plant||'';
+const plantName=p=>p?p+(PLANT[p]?' · '+PLANT[p]:''):'No plant';
+const plants=()=>[...new Set(S.depts.map(plantOf))].sort();
+const deptLabel=d=>`${plantOf(d)} ${d.name}`.trim();
 const deptOf=id=>S.depts.find(d=>d.id===id);
 const curDept=()=>deptOf(S.dept)||S.depts[0];
 const wcDepts=wc=>S.depts.filter(d=>(d.wcs||[]).includes(wc));
 function renderDeptSelect(){
-  if(!deptOf(S.dept)&&S.depts[0])S.dept=S.depts[0].id;
-  $('dept').innerHTML=S.depts.map(d=>`<option value="${esc(d.id)}"${d.id===S.dept?' selected':''}>${esc(d.name)}</option>`).join('');
+  const ps=plants();
+  if(!deptOf(S.dept)){const d=S.depts.find(d=>plantOf(d)===S.plant)||S.depts[0];if(d)S.dept=d.id}
+  S.plant=plantOf(curDept());
+  $('plant').innerHTML=ps.map(p=>`<option value="${esc(p)}"${p===S.plant?' selected':''}>${esc(plantName(p))}</option>`).join('');
+  $('dept').innerHTML=S.depts.filter(d=>plantOf(d)===S.plant).map(d=>`<option value="${esc(d.id)}"${d.id===S.dept?' selected':''}>${esc(d.name)}</option>`).join('');
 }
 function routedWcInDept(mat,dep=curDept()){const r=S.rout[mat]||{};return(dep?.wcs||[]).find(w=>r[w]!=null||S.ov[w]?.[mat]||S.extra[w]?.[mat])||''}
 
@@ -146,7 +153,7 @@ function wcCell(r,i){
   const o=w=>`<option value="${esc(w)}"${w===r.wc?' selected':''}>${esc(w)}${S.wcName[w]?' · '+esc(S.wcName[w]):''}</option>`;
   const g=(l,a)=>a.length?`<optgroup label="${l}">${a.map(o).join('')}</optgroup>`:'';
   const outside=r.wc&&dep&&!(dep.wcs||[]).includes(r.wc);
-  return`<select data-k="wc" data-i="${i}" aria-label="Work centre" title="${esc(S.wcName[r.wc]||'')}${outside?' (not in this department)':''}"${r.wc?'':' style="border-color:var(--red)"'}>${r.wc?'':'<option value="">Pick work centre</option>'}${g('Makes this item (routing)',c)}${g('This department',mine)}${g('All work centres',rest)}</select>${outside?'<div class="small muted">other dept</div>':''}`;
+  return`<select data-k="wc" data-i="${i}" aria-label="Work centre" title="${esc(S.wcName[r.wc]||'')}${outside?' (not in this group)':''}"${r.wc?'':' style="border-color:var(--red)"'}>${r.wc?'':'<option value="">Pick work centre</option>'}${g('Makes this item (routing)',c)}${g('This group',mine)}${g('All work centres',rest)}</select>${outside?'<div class="small muted">other group</div>':''}`;
 }
 function rowHtml(r,i,ds=days(),info=cellInfo()){let tot=0;
     const cells=ds.map((d,j)=>{const v=qn(r.q[d]);tot+=v;const c=info[d][i];
@@ -239,7 +246,7 @@ $('add').onclick=$('addTop').onclick=()=>addRow(true);
 $('dropEmpty').onclick=()=>{S.rows=S.rows.filter(r=>r.mat);if(!S.rows.length)S.rows.push(newRow());renderPlan();setDirty()};
 $('revert').onclick=loadPlan;
 async function savePlan(){
-  const dep=curDept();if(!dep){toast('Add a department in Setup first');return false}
+  const dep=curDept();if(!dep){toast('Add a group in Setup first');return false}
   document.activeElement?.dispatchEvent?.(new Event('change',{bubbles:true}));
   const bad=S.rows.filter(r=>r.mat&&!r.wc&&days().some(d=>qn(r.q[d])));
   if(bad.length){toast(`Pick a work centre for ${bad.map(r=>r.mat).slice(0,3).join(', ')}${bad.length>3?'…':''} first`);return false}
@@ -249,7 +256,7 @@ async function savePlan(){
     else if(S.plans[k]){ok=ok&&await drop('plans',k);if(ok)delete S.plans[k]}}
   const rows=S.rows.filter(r=>r.mat).map(r=>({mat:r.mat,wc:r.wc,wcSet:!!r.wcSet,pri:r.pri,fam:r.fam,ver:r.ver,type:r.type}));
   ok=ok&&await put('rowsets',dep.id,{rows,savedAt:now});
-  if(ok){S.rowsets[dep.id]={rows};S.dirty=false;renderStatus();toast(`Saved ${dep.name}, ${days()[0]} to ${days().at(-1)}`)}
+  if(ok){S.rowsets[dep.id]={rows};S.dirty=false;renderStatus();toast(`Saved ${deptLabel(dep)}, ${days()[0]} to ${days().at(-1)}`)}
   return ok;
 }
 $('save').onclick=savePlan;
@@ -261,6 +268,7 @@ $('saveDl').onclick=async()=>{
 };
 let armed=0;
 function guard(){if(!S.dirty)return true;if(Date.now()-armed<5000){armed=0;return true}armed=Date.now();toast('Unsaved changes. Save, or repeat within 5 s to discard them.');return false}
+$('plant').onchange=e=>{if(!guard())return e.target.value=S.plant;S.plant=e.target.value;ls.set('plant',S.plant);S.dept=S.depts.find(d=>plantOf(d)===S.plant)?.id||'';ls.set('dept',S.dept);renderDeptSelect();loadPlan()};
 $('dept').onchange=e=>{if(!guard())return e.target.value=S.dept;S.dept=e.target.value;ls.set('dept',S.dept);loadPlan()};
 $('date').onchange=e=>{if(!e.target.value)return;if(!guard())return e.target.value=S.date;S.date=e.target.value;loadPlan()};
 $('ndays').onchange=e=>{if(!guard())return e.target.value=S.ndays;S.ndays=+e.target.value;ls.set('ndays',S.ndays);loadPlan()};
@@ -282,9 +290,9 @@ $('sugBtn').onclick=async()=>{
     (p.lines||[]).forEach(l=>walk(l.mat,+l.qty,l.mat,0))}));
   S.sug=Object.entries(need).map(([m,q])=>({mat:m,wc:routedWcs(m,dep)[0]||'',q:Object.fromEntries(Object.entries(q).map(([d,v])=>[d,Math.ceil(v-1e-9)])),from:[...from[m]]}))
     .sort((a,b)=>a.wc<b.wc?-1:a.wc>b.wc?1:a.mat<b.mat?-1:1);
-  $('sugSum').textContent=nsrc?`${S.sug.length} components from ${nsrc} saved department-day plans`:'No other department has saved plans for these dates yet';
+  $('sugSum').textContent=nsrc?`${S.sug.length} components from ${nsrc} saved group-day plans`:'No other group has saved plans for these dates yet';
   $('sugT').innerHTML=`<thead><tr><th><input type="checkbox" class="cb" id="sugAll" checked aria-label="Select all"></th><th>Item</th><th>Work centre</th><th>Description</th>${ds.map(d=>`<th class="num">${d.slice(5).replace('-','/')}</th>`).join('')}<th>Used in</th></tr></thead><tbody>`+
-    (S.sug.map((s,i)=>`<tr><td><input type="checkbox" class="cb" data-s="${i}" checked aria-label="Select ${esc(s.mat)}"></td><td><b>${esc(s.mat)}</b></td><td>${esc(s.wc)}</td><td class="small">${esc(S.desc[s.mat]||'')}</td>${ds.map(d=>`<td class="num">${s.q[d]?s.q[d].toLocaleString():''}</td>`).join('')}<td class="small muted">${esc(s.from.slice(0,3).join(', '))}${s.from.length>3?' +'+(s.from.length-3):''}</td></tr>`).join('')||`<tr><td colspan="${5+ds.length}" class="muted">Nothing in those plans is made on this department's work centres.</td></tr>`)+'</tbody>';
+    (S.sug.map((s,i)=>`<tr><td><input type="checkbox" class="cb" data-s="${i}" checked aria-label="Select ${esc(s.mat)}"></td><td><b>${esc(s.mat)}</b></td><td>${esc(s.wc)}</td><td class="small">${esc(S.desc[s.mat]||'')}</td>${ds.map(d=>`<td class="num">${s.q[d]?s.q[d].toLocaleString():''}</td>`).join('')}<td class="small muted">${esc(s.from.slice(0,3).join(', '))}${s.from.length>3?' +'+(s.from.length-3):''}</td></tr>`).join('')||`<tr><td colspan="${5+ds.length}" class="muted">Nothing in those plans is made on this group's work centres.</td></tr>`)+'</tbody>';
   $('sugAll').onchange=e=>document.querySelectorAll('#sugT [data-s]').forEach(c=>c.checked=e.target.checked);
 };
 $('sugAdd').onclick=()=>{
@@ -297,9 +305,13 @@ $('sugAdd').onclick=()=>{
 
 // ================= export =================
 const exDepts=()=>[...document.querySelectorAll('#exDepts input:checked')].map(i=>i.value);
+const exShown=()=>{const p=$('exPlant').value;return S.depts.filter(d=>!p||plantOf(d)===p)};
+// the choice is remembered as the groups switched off, so new groups are included by default
+function exRemember(){const off=new Set(ls.get('exOff',[])),on=new Set(exDepts());exShown().forEach(d=>on.has(d.id)?off.delete(d.id):off.add(d.id));ls.set('exOff',[...off])}
 function renderExport(){
-  const saved=ls.get('exDepts',null),sel=new Set(saved??S.depts.map(d=>d.id));
-  $('exDepts').innerHTML=S.depts.map(d=>`<label><input type="checkbox" value="${esc(d.id)}"${sel.has(d.id)?' checked':''}> ${esc(d.name)}</label>`).join('');
+  const off=new Set(ls.get('exOff',[])),cur=ls.get('exPlant','');
+  $('exPlant').innerHTML='<option value="">All plants</option>'+plants().map(p=>`<option value="${esc(p)}"${p===cur?' selected':''}>${esc(plantName(p))}</option>`).join('');
+  $('exDepts').innerHTML=exShown().map(d=>`<label><input type="checkbox" value="${esc(d.id)}"${off.has(d.id)?'':' checked'}> ${esc(deptLabel(d))}</label>`).join('');
   buildExport();
 }
 function exportRows(){
@@ -312,17 +324,19 @@ function buildExport(){
   const f=$('exFrom').value,t=$('exTo').value,days=[];
   if(f&&t&&f<=t)for(let d=f;d<=t&&days.length<62;d=addD(d,1))days.push(d);
   const deps=S.depts.filter(d=>exDepts().includes(d.id));
-  $('cov').innerHTML=`<tr><th style="text-align:start">Department</th>${days.map(d=>`<th>${DOW[parseD(d).getDay()].slice(0,2)}<br>${d.slice(8)}</th>`).join('')}</tr>`+
-    deps.map(dp=>`<tr><th style="text-align:start;white-space:normal">${esc(dp.name)}</th>${days.map(d=>{const p=S.plans[pid(d,dp.id)];return p?`<td class="y">${(p.lines||[]).length}</td>`:'<td class="muted">·</td>'}).join('')}</tr>`).join('');
+  $('cov').innerHTML=`<tr><th style="text-align:start">Group</th>${days.map(d=>`<th>${DOW[parseD(d).getDay()].slice(0,2)}<br>${d.slice(8)}</th>`).join('')}</tr>`+
+    deps.map(dp=>`<tr><th style="text-align:start;white-space:normal">${esc(deptLabel(dp))}</th>${days.map(d=>{const p=S.plans[pid(d,dp.id)];return p?`<td class="y">${(p.lines||[]).length}</td>`:'<td class="muted">·</td>'}).join('')}</tr>`).join('');
   const rows=exportRows();S.exRows=rows;
   const nr=rows.filter(r=>!mpc(r[1],r[2])).length;
   $('exSum').textContent=rows.length?`${rows.length} orders · ${new Set(rows.map(r=>r[1])).size} work centres${nr?` · ${nr} without a run rate (end = start)`:''}`:'No saved orders in this range';
   $('prev').innerHTML=`<tr>${HEAD.map(h=>`<th>${esc(h)}</th>`).join('')}</tr>`+rows.slice(0,300).map(r=>`<tr>${r.map((c,i)=>`<td class="${i===3?'num':''}">${esc(c)}</td>`).join('')}</tr>`).join('')+(rows.length>300?`<tr><td colspan="12" class="muted">… ${rows.length-300} more rows in the file</td></tr>`:'');
   $('exDl').disabled=$('exCopy').disabled=!rows.length;
 }
-$('exDepts').addEventListener('change',()=>{ls.set('exDepts',exDepts());buildExport()});
-$('exAllD').onclick=()=>{ls.set('exDepts',S.depts.map(d=>d.id));renderExport()};
-$('exNoD').onclick=()=>{ls.set('exDepts',[]);renderExport()};
+$('exDepts').addEventListener('change',()=>{exRemember();buildExport()});
+const exAll=v=>{document.querySelectorAll('#exDepts input').forEach(c=>c.checked=v);exRemember();buildExport()};
+$('exAllD').onclick=()=>exAll(true);
+$('exNoD').onclick=()=>exAll(false);
+$('exPlant').onchange=e=>{ls.set('exPlant',e.target.value);renderExport()};
 const setRange=(a,b)=>{$('exFrom').value=a;$('exTo').value=b;ls.set('exRange',[a,b]);buildExport()};
 $('exFrom').onchange=$('exTo').onchange=()=>setRange($('exFrom').value,$('exTo').value);
 $('exToday').onclick=()=>{const t=iso(new Date());setRange(t,t)};
@@ -357,23 +371,31 @@ function parseFb(t){t=t.trim();const m=t.match(/\{[\s\S]*\}/);if(!m)return null;
   try{s=s.replace(/([{,]\s*)([A-Za-z_]\w*)\s*:/g,'$1"$2":').replace(/'/g,'"').replace(/,\s*}/g,'}');return JSON.parse(s)}catch(e){return null}}
 $('fbSave').onclick=()=>{const c=parseFb($('fbCfg').value);if(!c?.projectId||!c?.apiKey)return toast('That does not look like a Firebase config (needs apiKey and projectId)');ls.set('fbcfg',c);location.reload()};
 $('fbClear').onclick=()=>{localStorage.removeItem('ipo.fbcfg');location.reload()};
+// Copies this browser's old plans to Firebase. Plans saved under a department that no longer exists go to the group owning each work centre.
+// Anything already saved in Firebase is left as it is.
 $('fbPush').onclick=async()=>{
-  let n=0;for(const c of COLLS){const m=ls.get('db.'+c,{});for(const [id,d] of Object.entries(m)){if(await put(c,id,d))n++}}
-  toast(n?`${n} records copied to Firebase`:'Nothing saved locally to copy');
+  const L=c=>ls.get('db.'+c,{}),out={config:{},overrides:L('overrides'),plans:{},rowsets:{}},have={config:{},overrides:S.ov,plans:S.plans,rowsets:S.rowsets};let lost=0,n=0,skip=0;
+  const home=(dept,wc)=>deptOf(dept)?dept:wcDepts(wc)[0]?.id;
+  for(const [id,d] of Object.entries(L('config')))if(id==='main'||id==='machines')out.config[id]=d;
+  if(S.machines)have.config.machines=1;if(S.cfgSaved)have.config.main=1;
+  for(const p of Object.values(L('plans')))for(const l of p.lines||[]){const dep=home(p.dept,l.wc);if(!dep){lost++;continue}const k=pid(p.date,dep);(out.plans[k]=out.plans[k]||{date:p.date,dept:dep,lines:[],savedAt:p.savedAt||Date.now(),savedBy:p.savedBy||''}).lines.push(l)}
+  for(const [id,r] of Object.entries(L('rowsets')))for(const x of r.rows||[]){const dep=home(id,x.wc);if(dep)(out.rowsets[dep]=out.rowsets[dep]||{rows:[],savedAt:Date.now()}).rows.push(x)}
+  for(const [c,m] of Object.entries(out))for(const [id,d] of Object.entries(m)){if(have[c][id]){skip++;continue}if(!await put(c,id,d))return;n++}
+  toast((n?`${n} records copied to Firebase`:'Nothing new to copy')+(skip?`, ${skip} already there and left unchanged`:'')+(lost?`, ${lost} lines skipped: work centre not in any group`:''));
 };
 let deptDraft=[];
 function renderDeptTable(src){deptDraft=src.map(d=>({...d,wcs:[...(d.wcs||[])]}));
-  $('deptT').tBodies[0].innerHTML=deptDraft.map((d,i)=>`<tr data-i="${i}"><td><input data-k="name" value="${esc(d.name)}" aria-label="Department name" style="width:100%"></td><td><input data-k="wcs" value="${esc(d.wcs.join(', '))}" aria-label="Work centres" style="width:100%"></td><td><button class="del" data-dd="${i}" aria-label="Remove department">✕</button></td></tr>`).join('')}
-$('deptT').addEventListener('input',e=>{const d=deptDraft[+e.target.closest('tr').dataset.i];if(e.target.dataset.k==='name')d.name=e.target.value;else d.wcs=e.target.value.split(/[,\s]+/).map(s=>s.trim().toUpperCase()).filter(Boolean)});
+  $('deptT').tBodies[0].innerHTML=deptDraft.map((d,i)=>`<tr data-i="${i}"><td><input data-k="plant" value="${esc(plantOf(d))}" aria-label="Plant" style="width:80px"></td><td><input data-k="name" value="${esc(d.name)}" aria-label="Group name" style="width:100%"></td><td><input data-k="wcs" value="${esc(d.wcs.join(', '))}" aria-label="Work centres" style="width:100%"></td><td><button class="del" data-dd="${i}" aria-label="Remove group">✕</button></td></tr>`).join('')}
+$('deptT').addEventListener('input',e=>{const d=deptDraft[+e.target.closest('tr').dataset.i];if(e.target.dataset.k==='name')d.name=e.target.value;else if(e.target.dataset.k==='plant')d.plant=e.target.value.trim().toUpperCase();else d.wcs=e.target.value.split(/[,\s]+/).map(s=>s.trim().toUpperCase()).filter(Boolean)});
 $('deptT').addEventListener('click',e=>{const b=e.target.closest('[data-dd]');if(!b)return;deptDraft.splice(+b.dataset.dd,1);renderDeptTable(deptDraft)});
-$('dAdd').onclick=()=>{deptDraft.push({id:'d'+Date.now().toString(36),name:'New department',wcs:[]});renderDeptTable(deptDraft)};
+$('dAdd').onclick=()=>{deptDraft.push({id:'d'+Date.now().toString(36),plant:S.plant,name:'New group',wcs:[]});renderDeptTable(deptDraft)};
 $('dReset').onclick=()=>renderDeptTable(defaultDepts());
 $('dSave').onclick=async()=>{
   const keep=deptDraft.filter(d=>d.name.trim()),gone=deptsFromStore?S.depts.filter(d=>!keep.find(k=>k.id===d.id)):[];
   let ok=true;
-  for(const [i,d] of keep.entries())ok=ok&&await put('depts',d.id,{name:d.name.trim(),wcs:d.wcs,order:i});
+  for(const [i,d] of keep.entries())ok=ok&&await put('depts',d.id,{plant:plantOf(d),name:d.name.trim(),wcs:d.wcs,order:i});
   for(const d of gone)ok=ok&&await drop('depts',d.id);
-  if(ok){toast('Departments saved')}
+  if(ok){toast('Groups saved')}
 };
 let ovDraft={};
 function allWcs(){const s=new Set();S.depts.forEach(d=>(d.wcs||[]).forEach(w=>s.add(w)));return[...s].sort()}
@@ -402,7 +424,7 @@ $('ordFile').onchange=async e=>{
     const k=pid(sd,dep.id);(plans[k]=plans[k]||{date:sd,dept:dep.id,lines:[]}).lines.push({wc,mat:m,qty:q,pri:(I.p>=0&&r[I.p])||'Critical',fam:(I.f>=0&&r[I.f])||'N/A',ver:(I.v>=0&&r[I.v])||'VL01',type:(I.t>=0&&r[I.t])||''})});
   let n=0;const who=$('who').value.trim().slice(0,60)||'CSV import';
   for(const [k,p] of Object.entries(plans)){if(!await put('plans',k,{...p,savedAt:Date.now(),savedBy:who}))break;n++}
-  $('ordMsg').textContent=`Saved ${n} department-day plans.`+(unknown.size?` Work centres not in any department (skipped): ${[...unknown].join(', ')}.`:'');
+  $('ordMsg').textContent=`Saved ${n} group-day plans.`+(unknown.size?` Work centres not in any group (skipped): ${[...unknown].join(', ')}.`:'');
   e.target.value='';
 };
 
@@ -435,7 +457,7 @@ addEventListener('beforeunload',e=>{if(S.dirty){e.preventDefault();e.returnValue
   $('conn').className=store.kind==='firebase'?'':'local';
   $('localBanner').hidden=store.kind==='firebase';
   const err=e=>{toast('Firebase: '+(e.message||e)+'. Check Firestore rules.');$('conn').textContent='Firebase error'};
-  store.watch('config',m=>{if(m.main)S.cfg={...S.cfg,...m.main};S.machines=m.machines?.map||null;S.mach=machineMap();if(!$('vSetup').hidden)renderMachines();renderAll()},err);
+  store.watch('config',m=>{S.cfgSaved=!!m.main;if(m.main)S.cfg={...S.cfg,...m.main};S.machines=m.machines?.map||null;S.mach=machineMap();if(!$('vSetup').hidden)renderMachines();renderAll()},err);
   store.watch('depts',m=>{const l=Object.entries(m).map(([id,d])=>({id,...d})).sort((a,b)=>(a.order??0)-(b.order??0));deptsFromStore=l.length>0;S.depts=l.length?l:defaultDepts();renderAll()},err);
   store.watch('overrides',m=>{const o={};for(const [w,d] of Object.entries(m))o[w]=d.items||{};S.ov=o;S.dirty?softRefresh():renderAll()},err);
   store.watch('plans',m=>{S.plans=m;S.dirty?renderStatus():renderAll();if(!$('vExport').hidden)buildExport()},err);
