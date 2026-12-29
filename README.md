@@ -16,5 +16,5 @@ Plans are saved to the Firebase project `intermediate-production-orders` (Firest
 - Plans saved earlier in one browser can be moved over with Setup → **Copy local plans to Firebase**. It never replaces a plan that is already shared.
 
 ## Master data (`data/`)
-Generated from `2_Routings_all_10112026.xlsx`, `BOM_and_Master_SMV_MRP.xlsx` and `Workcenter_Description_Master.xlsx`, with the groups from the group column of `stock_cont_Workcenter_Master.xlsx`:
+Generated from `Routing_2026-12-29.xlsx` (its "Used: min per unit" column), `BOM_and_Master_SMV_MRP.xlsx` and `Workcenter_Description_Master.xlsx`, with the groups from the group column of `stock_cont_Workcenter_Master.xlsx`:
 `routings.json` (item → work centre → SMV), `bom.json` (alternative 1, pruned to routed paths), `materials.json` (descriptions), `workcentres.json`, `extra_rates.json`.
