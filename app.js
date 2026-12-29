@@ -292,9 +292,9 @@ async function savePlan(){ // returns the saved entry's id
   const now=Date.now(),who=$('who').value.trim().slice(0,60),old=S.edit;
   const ent=old?{sid:old.sid,at:old.at,by:old.by||who}:{sid:'s'+now.toString(36)+Math.random().toString(36).slice(2,6),at:now,by:who};
   const lines=Object.fromEntries(ds.map(d=>[d,linesFor(d)])),had=new Set(old?sessionLines(old.sid).map(x=>x.d):[]);
-  saving=true;$('save').disabled=$('saveDl').disabled=true;
+  saving=true;$('save').disabled=$('saveDl').disabled=true;$('save').textContent='Saving…';
   const ok=await writeEntry(dep,ent,ds.filter(d=>lines[d].length||had.has(d)),d=>lines[d]);
-  saving=false;$('save').disabled=$('saveDl').disabled=false;
+  saving=false;$('save').disabled=$('saveDl').disabled=false;renderStatus();
   if(!ok)return false;
   S.open.add(ent.sid);loadPlan();toast(old?'Changes saved':`Saved to ${deptLabel(dep)}. It is listed below.`);
   return ent.sid;
@@ -324,6 +324,7 @@ function sessions(){ // entries of this group with something on the dates shown,
   days().forEach(d=>{const p=S.plans[pid(d,dep.id)];(p?.lines||[]).forEach(l=>{if(!validL(l))return;const x=normLine(l,p);if(!seen.has(x.sid))seen.set(x.sid,{sid:x.sid,at:x.at,by:x.by})})});
   return[...seen.values()].sort((a,b)=>b.at-a.at);
 }
+let delArm='',delT=0; // the entry whose Delete was pressed once; survives a refresh of the list
 function renderSessions(){
   const list=sessions();
   $('sessList').innerHTML=list.map(s=>{
@@ -332,7 +333,7 @@ function renderSessions(){
     const tot=ls.reduce((a,x)=>a+(+x.l.qty),0),range=ds.length>1?`${fmtD(ds[0])} to ${fmtD(ds.at(-1))}`:fmtD(ds[0]);
     return`<details class="sess" data-sid="${esc(s.sid)}"${S.open.has(s.sid)?' open':''}><summary><b>${esc(fmtAt(s.at))}</b>${s.by?' · '+esc(s.by):''} · for ${esc(range)} · ${ls.length} order${ls.length===1?'':'s'} · ${tot.toLocaleString()} pcs${S.edit?.sid===s.sid?' · <b>being edited above</b>':''}</summary>
       <div class="scroll"><table><thead><tr><th>Item</th><th>Description</th><th>Work centre</th><th>Priority</th>${ds.map(d=>`<th class="num">${DOW[parseD(d).getDay()]} ${d.slice(5).replace('-','/')}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>${[...m.values()].map(r=>`<tr><td><b>${esc(r.mat)}</b></td><td class="small">${esc(S.desc[r.mat]||'')}</td><td class="small">${esc(r.wc)}${S.wcName[r.wc]?' · '+esc(S.wcName[r.wc]):''}</td><td class="small">${esc(r.pri||'')}</td>${ds.map(d=>`<td class="num">${r.q[d]?r.q[d].toLocaleString():''}</td>`).join('')}<td class="num"><b>${Object.values(r.q).reduce((a,b)=>a+b,0).toLocaleString()}</b></td></tr>`).join('')}</tbody></table></div>
-      <div class="acts"><button data-act="edit">Edit</button><button data-act="csv">Download CSV</button><button data-act="del">Delete</button></div></details>`}).join('')||'<p class="small muted" style="margin:0">Nothing saved for this group on these dates yet.</p>';
+      <div class="acts"><button data-act="edit">Edit</button><button data-act="csv">Download CSV</button><button data-act="del">${delArm===s.sid?'Press again to delete':'Delete'}</button></div></details>`}).join('')||'<p class="small muted" style="margin:0">Nothing saved for this group on these dates yet.</p>';
 }
 $('sessList').addEventListener('toggle',e=>{const s=e.target.dataset?.sid;if(s)e.target.open?S.open.add(s):S.open.delete(s)},true);
 function editEntry(sid){
@@ -349,9 +350,10 @@ $('sessList').addEventListener('click',async e=>{
   const b=e.target.closest('[data-act]');if(!b)return;const sid=b.closest('[data-sid]').dataset.sid,act=b.dataset.act;
   if(act==='csv')return pickEntry(sid);
   if(act==='edit')return editEntry(sid);
-  if(!b.dataset.armed){b.dataset.armed=1;b.textContent='Press again to delete';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Delete'}},5000);return}
+  if(delArm!==sid){delArm=sid;clearTimeout(delT);delT=setTimeout(()=>{delArm='';renderSessions()},5000);b.textContent='Press again to delete';return}
+  delArm='';clearTimeout(delT);b.textContent='Deleting…';
   b.disabled=true;const dates=[...new Set(sessionLines(sid).map(x=>x.d))];
-  if(await writeEntry(curDept(),{sid,at:0,by:''},dates,()=>[])){S.open.delete(sid);if(S.edit?.sid===sid)loadPlan();else{renderSessions();renderStatus()}toast('Entry deleted')}else b.disabled=false;
+  if(await writeEntry(curDept(),{sid,at:0,by:''},dates,()=>[])){S.open.delete(sid);if(S.edit?.sid===sid)loadPlan();else{renderSessions();renderStatus()}toast('Entry deleted')}else renderSessions();
 });
 let armed=0;
 function guard(){if(!S.dirty)return true;if(Date.now()-armed<5000){armed=0;return true}armed=Date.now();toast('Unsaved changes. Save, or repeat within 5 s to discard them.');return false}
