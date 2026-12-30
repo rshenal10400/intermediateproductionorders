@@ -287,6 +287,13 @@ async function writeEntry(dep,ent,dates,linesOn,replaceAll=false){
   return true;
 }
 const mySids=()=>new Set(ls.get('mine',[]));
+// Every save needs a name. If the box at the top is blank, a pop-up asks for it and the save carries on. Returns '' if cancelled.
+function needName(){
+  const have=$('who').value.trim().slice(0,60);if(have)return Promise.resolve(have);
+  return new Promise(done=>{const d=$('nameDlg'),i=$('nameIn');let name='';i.value='';$('nameErr').textContent='';
+    $('nameForm').onsubmit=e=>{e.preventDefault();const v=i.value.trim().slice(0,60);if(!v){$('nameErr').textContent='Type your name to save.';i.focus();return}name=v;$('who').value=v;ls.set('who',v);d.close()};
+    $('nameX').onclick=()=>d.close();d.onclose=()=>{if(!name)toast('Not saved: a name is needed');done(name)};d.showModal();i.focus()});
+}
 let saving=false;
 async function savePlan(){ // returns the saved entry's id
   const dep=curDept();if(!dep){toast('Add a group in Setup first');return false}
@@ -297,7 +304,8 @@ async function savePlan(){ // returns the saved entry's id
   const bad=S.rows.filter(r=>r.mat&&!r.wc&&hasQ(r));
   if(bad.length){toast(`Pick a work centre for ${bad.map(r=>r.mat).slice(0,3).join(', ')}${bad.length>3?'…':''} first`);return false}
   if(!S.rows.some(r=>r.mat&&hasQ(r))){toast(S.edit?'No quantities left. Use Delete on the entry below to remove it.':'Enter an item and a quantity first');return false}
-  const now=Date.now(),who=$('who').value.trim().slice(0,60),old=S.edit;
+  const who=await needName();if(!who)return false;
+  const now=Date.now(),old=S.edit;
   const ent=old?{sid:old.sid,at:old.at,by:old.by||who}:{sid:'s'+now.toString(36)+Math.random().toString(36).slice(2,6),at:now,by:who};
   const lines=Object.fromEntries(ds.map(d=>[d,linesFor(d)])),had=new Set(old?sessionLines(old.sid).map(x=>x.d):[]);
   saving=true;$('save').disabled=$('saveDl').disabled=true;$('save').textContent='Saving…';
@@ -538,7 +546,8 @@ $('ordFile').onchange=async e=>{
   rows.forEach(r=>{const wc=(r[I.wc]||'').trim().toUpperCase(),m=(r[I.m]||'').trim(),q=+r[I.q],sd=(r[I.sd]||'').trim();if(!wc||!m||!(q>0)||!/^\d{4}-\d\d-\d\d$/.test(sd))return;
     const dep=wcDepts(wc)[0];if(!dep){unknown.add(wc);return}
     const k=pid(sd,dep.id);(plans[k]=plans[k]||{date:sd,dept:dep.id,lines:[]}).lines.push({wc,nwc:wc,n:+((I.no>=0&&(r[I.no]||'').startsWith(`${wc}-${yymmdd(sd)}-`)&&r[I.no].match(/-(\d+)\s*$/)?.[1])||0),mat:m,qty:q,pri:(I.p>=0&&r[I.p])||'Critical',fam:(I.f>=0&&r[I.f])||'N/A',ver:(I.v>=0&&r[I.v])||'VL01',type:(I.t>=0&&r[I.t])||''})});
-  let n=0;const at=Date.now(),who=$('who').value.trim().slice(0,60)||'CSV import';
+  const who=await needName();if(!who){$('ordMsg').textContent='Not imported: a name is needed.';e.target.value='';return}
+  let n=0;const at=Date.now();
   const ent={sid:'s'+at.toString(36)+'imp',at,by:who};
   for(const p of Object.values(plans)){if(!await writeEntry(deptOf(p.dept),ent,[p.date],()=>p.lines,true))break;n++}
   $('ordMsg').textContent=`Saved ${n} group-day plans.`+(unknown.size?` Work centres not in any group (skipped): ${[...unknown].join(', ')}.`:'');

@@ -79,7 +79,8 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 .sess td{font-size:14px}
 #prev .unp td,#pickT .unp td{opacity:.45}
 #pickDlg{width:min(1240px,94vw);background:var(--pn);color:inherit;border:1px solid var(--ln);border-radius:4px;padding:16px}
-#pickDlg::backdrop{background:rgba(0,0,0,.5)}
+#nameDlg{width:min(420px,92vw);background:var(--pn);color:inherit;border:1px solid var(--ln);border-radius:4px;padding:16px}
+#nameDlg::backdrop,#pickDlg::backdrop{background:rgba(0,0,0,.5)}
 #sugT td{font-size:14px}
 .banner{background:var(--red);color:#fff;padding:10px 16px;font-size:14px}
 .banner button{min-height:32px;margin-left:8px;border-color:#fff;background:transparent;color:#fff}
@@ -94,7 +95,7 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
     <button role="tab" data-v="export" aria-selected="false">Export CSV</button>
     <button role="tab" data-v="setup" aria-selected="false">Setup</button>
   </nav>
-  <label class="small">Your name <input id="who" placeholder="optional" autocomplete="off"></label>
+  <label class="small">Your name <input id="who" placeholder="needed to save" autocomplete="off"></label>
   <span id="conn">Loading…</span>
 </div></header>
 <div id="localBanner" class="banner" hidden>Plans are saved on this computer only. Connect Firebase in Setup so every group saves to the same place. <button data-goto="setup">Open Setup</button></div>
@@ -251,9 +252,18 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
   <div class="scroll" style="max-height:60vh;overflow:auto"><table id="pickT"></table></div>
   <div class="acts"><button id="pickDl" class="pri">Download CSV</button><button id="pickX">Close</button><span id="pickSum" class="small" style="align-self:center"></span></div>
 </dialog>
+<dialog id="nameDlg" aria-labelledby="nameTitle">
+  <form id="nameForm" novalidate>
+    <h2 id="nameTitle">Your name</h2>
+    <p class="small muted" style="margin:0 0 10px">Enter your name to save, so others can see whose orders these are. This computer remembers it.</p>
+    <input id="nameIn" maxlength="60" autocomplete="name" aria-label="Your name" style="width:100%">
+    <p id="nameErr" class="small nr" role="alert" style="min-height:1.3em;margin:6px 0"></p>
+    <div class="acts"><button type="submit" class="pri">Save</button><button type="button" id="nameX">Cancel</button></div>
+  </form>
+</dialog>
 <div id="toast" role="status"></div>
 <footer class="wrap small muted" style="padding:20px 16px 40px">Master data: routing, BOM and work-centre master files in <code>data/</code>. No accounts needed.</footer>
 
-<script src="app.js?v=17"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>
