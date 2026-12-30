@@ -24,7 +24,8 @@ function localStore(){
     watch(c,cb){subs[c]=cb;cb(read(c))},
     async set(c,id,data){const m=read(c);m[id]=data;ls.set('db.'+c,m);subs[c]?.(m)},
     async del(c,id){const m=read(c);delete m[id];ls.set('db.'+c,m);subs[c]?.(m)},
-    async tx(c,ids,fn){const m=read(c),out={};ids.forEach(id=>{out[id]=fn(id,m[id]||null)});for(const id of ids)if(out[id])m[id]=out[id];else delete m[id];ls.set('db.'+c,m);subs[c]?.(m);return out}};
+    async tx(keys,fn){const at=k=>{const i=k.indexOf('/');return[k.slice(0,i),k.slice(i+1)]},cur={};keys.forEach(k=>{const[c,id]=at(k);cur[k]=read(c)[id]||null});const out=fn(cur);
+      for(const k in out){const[c,id]=at(k),m=read(c);m[id]=out[k];ls.set('db.'+c,m)}for(const c of new Set(Object.keys(out).map(k=>at(k)[0])))subs[c]?.(read(c));return out}};
 }
 function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>no(new Error('Could not load '+src));document.head.appendChild(s)})}
 async function firebaseStore(cfg){
@@ -38,15 +39,16 @@ async function firebaseStore(cfg){
     watch(c,cb,err){fs.collection(pre+c).onSnapshot(s=>{const m={};s.forEach(d=>m[d.id]=d.data());cb(m)},e=>err?.(e))},
     set:(c,id,data)=>fs.collection(pre+c).doc(id).set(data),
     del:(c,id)=>fs.collection(pre+c).doc(id).delete(),
-    tx:(c,ids,fn)=>fs.runTransaction(async t=>{const refs=ids.map(id=>fs.collection(pre+c).doc(id)),cur=await Promise.all(refs.map(r=>t.get(r))),out={};
-      ids.forEach((id,i)=>{out[id]=fn(id,cur[i].exists?cur[i].data():null)});ids.forEach((id,i)=>{if(out[id])t.set(refs[i],out[id]);else if(cur[i].exists)t.delete(refs[i])});return out})};
+    // all documents are read and written as one step; if anyone else changes one of them meanwhile, Firestore runs it again on the new data
+    tx:(keys,fn)=>fs.runTransaction(async t=>{const ref=k=>{const i=k.indexOf('/');return fs.collection(pre+k.slice(0,i)).doc(k.slice(i+1))},snap=await Promise.all(keys.map(k=>t.get(ref(k)))),cur={};
+      keys.forEach((k,i)=>{cur[k]=snap[i].exists?snap[i].data():null});const out=fn(cur);for(const k in out)t.set(ref(k),out[k]);return out})};
 }
 function fbConfig(){const c=ls.get('fbcfg',null)||window.FIREBASE_CONFIG;return c&&c.projectId&&c.apiKey?c:null}
 
 // ================= state =================
 const S={cfg:{shiftStart:'07:30',hours:16,offDays:[0],holidays:[],eff:85},depts:[],ov:{},plans:{},
   rout:{},extra:{},mach:{},machines:null,bom:null,desc:{},type:{},wcs:[],wcName:{},
-  plant:ls.get('plant',''),dept:ls.get('dept',''),date:iso(new Date()),ndays:ls.get('ndays',7),rows:[],edit:null,open:new Set(),dirty:false,sug:[]};
+  plant:ls.get('plant',''),dept:ls.get('dept',''),date:iso(new Date()),ndays:ls.get('ndays',7),scope:ls.get('scope','plant'),rows:[],edit:null,open:new Set(),seq:{},loaded:false,dirty:false,sug:[]};
 let store=null,deptsFromStore=false;
 
 // ================= scheduling =================
@@ -99,8 +101,9 @@ function orderRows(ds,items){
     return[orderNo(l.wc,ds,n),l.wc,l.mat,String(+l.qty),ds,S.cfg.shiftStart,s.end,s.endT,l.pri||'Critical',l.fam||'N/A',l.ver||'VL01',l.type||'']});
 }
 // new numbers for the lines being entered: keep the old number when the line had one on the same work centre, else the next free one
-function assignNumbers(others,lines){
-  const used={},max={};const take=(w,n)=>{(used[w]=used[w]||new Set()).add(n);max[w]=Math.max(max[w]||0,n)};
+// `last` = highest number ever given per work centre on that date (all groups, deleted orders included), so a number is never used twice
+function assignNumbers(others,lines,last={}){
+  const used={},max={...last};const take=(w,n)=>{(used[w]=used[w]||new Set()).add(n);max[w]=Math.max(max[w]||0,n)};
   others.forEach(x=>take(x.l.wc,x.n));
   const out=lines.map(l=>{if(l.n>0&&l.nwc===l.wc&&!used[l.wc]?.has(l.n)){take(l.wc,l.n);return l.n}return 0});
   return out.map((n,i)=>{if(n)return n;const w=lines[i].wc;n=(max[w]||0)+1;take(w,n);return n});
@@ -155,16 +158,16 @@ function loadPlan(){ // a fresh, empty matrix. Saved entries are listed below it
 }
 function setDirty(){S.dirty=true;renderStatus()}
 function renderStatus(){
-  const e=$('status'),n=sessions().length;
+  const e=$('status'),n=sessions('group').length;
   e.className=S.dirty?'dirty':'';
-  e.textContent=(S.edit?`Editing the entry saved ${fmtAt(S.edit.at)}${S.edit.by?' by '+S.edit.by:''}`+(S.dirty?' · unsaved changes':''):S.dirty?'Unsaved entry':n?`New entry · ${n} saved below`:'New entry · nothing saved for these dates yet');
+  e.textContent=(S.edit?`Editing the entry saved ${fmtAt(S.edit.at)}${S.edit.by?' by '+S.edit.by:''}`+(S.dirty?' · unsaved changes':''):S.dirty?'Unsaved entry':n?`New entry · ${n} already saved in this group`:'New entry · nothing saved in this group for these dates yet');
   $('revert').disabled=!S.dirty&&!S.edit;$('save').textContent=S.edit?'Save changes':'Save plan';
 }
 // lines for one date, in row order
 const linesFor=d=>S.rows.map((r,i)=>({r,i})).filter(({r})=>r.mat&&r.wc&&qn(r.q[d])).map(({r,i})=>({i,wc:r.wc,mat:r.mat,qty:qn(r.q[d]),pri:r.pri,fam:r.fam||'N/A',ver:r.ver||'VL01',type:r.type||'',n:r.ns?.[d]?.n||0,nwc:r.ns?.[d]?.wc||''}));
-const othersOn=(d,sid,swap)=>numbered(d,swap).filter(x=>!(sid&&x.dept===curDept()?.id&&x.l.sid===sid));
+const othersOn=(d,sid,swap,dep=curDept())=>numbered(d,swap).filter(x=>!(sid&&x.dept===dep?.id&&x.l.sid===sid));
 function cellInfo(){ // {date:{rowIndex:{no,end,nr}}}
-  const out={};days().forEach(d=>{out[d]={};const ls=linesFor(d);if(!ls.length)return;const ns=assignNumbers(othersOn(d,S.edit?.sid),ls);
+  const out={};days().forEach(d=>{out[d]={};const ls=linesFor(d);if(!ls.length)return;const ns=assignNumbers(othersOn(d,S.edit?.sid),ls,S.seq[d]);
     ls.forEach((l,k)=>{const s=schedule(d,l.wc,l.mat,l.qty);out[d][l.i]={no:orderNo(l.wc,d,ns[k]),end:`${s.end} ${s.endT}`,nr:!s.m,cap:!!s.cap}})});
   return out;
 }
@@ -267,18 +270,23 @@ function addRow(focus=true){
 $('add').onclick=$('addTop').onclick=()=>addRow(true);
 $('dropEmpty').onclick=()=>{S.rows=S.rows.filter(r=>r.mat);if(!S.rows.length)S.rows.push(newRow());renderPlan();setDirty()};
 $('revert').onclick=loadPlan;
-// Writes one entry. Only the dates in `dates` are touched, and only this entry's lines on them, so entries saved at the same moment by others are kept.
-async function writeEntry(dep,ent,dates,linesOn){
-  const ids=dates.map(d=>pid(d,dep.id)),dateOf=Object.fromEntries(dates.map(d=>[pid(d,dep.id),d]));
-  let out;try{out=await store.tx('plans',ids,(id,cur)=>{
-    const d=dateOf[id],all=othersOn(d,ent.sid,{[id]:cur}),mine=linesOn(d),ns=assignNumbers(all,mine);
-    const keep=all.filter(x=>x.id===id).map(x=>({...x.l,n:x.n}));
-    const add=mine.map((l,k)=>({wc:l.wc,mat:l.mat,qty:l.qty,pri:l.pri,fam:l.fam,ver:l.ver,type:l.type,sid:ent.sid,at:ent.at,by:ent.by,n:ns[k]}));
-    const lines=[...keep,...add];return lines.length?{date:d,dept:dep.id,lines,savedAt:Date.now(),savedBy:ent.by}:null;
-  })}catch(e){toast('Not saved: '+(e?.message||e));return false}
-  for(const [id,doc] of Object.entries(out))if(doc)S.plans[id]=doc;else delete S.plans[id];
+// Writes one entry. Only this entry's lines on `dates` change. The group's plan and the day's number counter (config/seq_<date>, shared by all groups)
+// are read and written in one step, so two people saving at the same moment cannot get the same order number or lose each other's entries.
+const PLAN_V=2; // the Firestore rules refuse plans without it, which stops pages opened before entries existed from overwriting plans
+async function writeEntry(dep,ent,dates,linesOn,replaceAll=false){
+  if(!S.loaded){toast('Still loading the saved plans. Try again in a moment.');return false}
+  const pk=d=>'plans/'+pid(d,dep.id),sk=d=>'config/seq_'+d;
+  let out;try{out=await store.tx(dates.flatMap(d=>[pk(d),sk(d)]),cur=>{const w={};dates.forEach(d=>{
+    const id=pid(d,dep.id),swap={[id]:cur[pk(d)]},last=cur[sk(d)]?.last||{},all=numbered(d,swap);
+    const others=all.filter(x=>!(x.id===id&&(replaceAll||x.l.sid===ent.sid))),mine=linesOn(d),ns=assignNumbers(others,mine,last);
+    const add=mine.map((l,k)=>({wc:l.wc,mat:l.mat,qty:l.qty,pri:l.pri||'Critical',fam:l.fam||'N/A',ver:l.ver||'VL01',type:l.type||'',sid:ent.sid,at:ent.at,by:ent.by,n:ns[k]}));
+    const max={...last},up=(wc,n)=>{max[wc]=Math.max(max[wc]||0,n)};all.forEach(x=>up(x.l.wc,x.n));add.forEach(l=>up(l.wc,l.n));
+    w[pk(d)]={v:PLAN_V,date:d,dept:dep.id,lines:[...others.filter(x=>x.id===id).map(x=>({...x.l,n:x.n})),...add],savedAt:Date.now(),savedBy:ent.by};
+    w[sk(d)]={date:d,last:max}});return w})}catch(e){toast('Not saved: '+(e?.message||e));return false}
+  dates.forEach(d=>{S.plans[pid(d,dep.id)]=out[pk(d)];S.seq[d]=out[sk(d)].last});
   return true;
 }
+const mySids=()=>new Set(ls.get('mine',[]));
 let saving=false;
 async function savePlan(){ // returns the saved entry's id
   const dep=curDept();if(!dep){toast('Add a group in Setup first');return false}
@@ -296,20 +304,21 @@ async function savePlan(){ // returns the saved entry's id
   const ok=await writeEntry(dep,ent,ds.filter(d=>lines[d].length||had.has(d)),d=>lines[d]);
   saving=false;$('save').disabled=$('saveDl').disabled=false;renderStatus();
   if(!ok)return false;
-  S.open.add(ent.sid);loadPlan();toast(old?'Changes saved':`Saved to ${deptLabel(dep)}. It is listed below.`);
-  return ent.sid;
+  if(!old)ls.set('mine',[...mySids(),ent.sid].slice(-500));
+  S.open.add(dep.id+'|'+ent.sid);loadPlan();toast(old?'Changes saved':`Saved to ${deptLabel(dep)}. It is listed below.`);
+  return{sid:ent.sid,dep};
 }
 $('save').onclick=savePlan;
-function pickEntry(sid){
-  const by={};sessionLines(sid).forEach(x=>(by[x.d]=by[x.d]||[]).push(x));
+function pickEntry(sid,dep){
+  const by={};sessionLines(sid,dep).forEach(x=>(by[x.d]=by[x.d]||[]).push(x));
   const rows=Object.keys(by).sort().flatMap(d=>orderRows(d,by[d]));if(!rows.length)return;
   let sel=rows;
-  $('pickTitle').textContent=`${deptLabel(curDept())}: lines for the CSV`;
+  $('pickTitle').textContent=`${deptLabel(dep)}: lines for the CSV`;
   pickList($('pickT'),rows,new Set(),s=>{sel=s;$('pickSum').textContent=`${s.length} of ${rows.length} orders ticked`;$('pickDl').disabled=!s.length});
   $('pickDl').onclick=()=>{downloadCsv(sel,`Production Orders - ${iso(new Date())}.csv`);$('pickDlg').close()};
   $('pickDlg').showModal();
 }
-$('saveDl').onclick=async()=>{const sid=await savePlan();if(sid)pickEntry(sid)};
+$('saveDl').onclick=async()=>{const r=await savePlan();if(r)pickEntry(r.sid,r.dep)};
 $('pickX').onclick=()=>$('pickDlg').close();
 
 // ================= saved entries, one dropdown each =================
@@ -319,25 +328,29 @@ function sessionLines(sid,dep=curDept()){ // every line of one entry, on all its
   const ds=[...new Set(Object.values(S.plans).filter(p=>p.dept===dep?.id&&(p.lines||[]).some(l=>normLine(l,p).sid===sid)).map(p=>p.date))].sort();
   return ds.flatMap(d=>numbered(d).filter(x=>x.dept===dep.id&&x.l.sid===sid).map(x=>({...x,d})));
 }
-function sessions(){ // entries of this group with something on the dates shown, newest first
-  const dep=curDept(),seen=new Map();if(!dep)return[];
-  days().forEach(d=>{const p=S.plans[pid(d,dep.id)];(p?.lines||[]).forEach(l=>{if(!validL(l))return;const x=normLine(l,p);if(!seen.has(x.sid))seen.set(x.sid,{sid:x.sid,at:x.at,by:x.by})})});
+function sessions(scope=S.scope){ // entries with orders on the dates shown, or saved today; newest first. scope: group | plant | all
+  const dep=curDept(),seen=new Map(),ds=new Set(days()),today=iso(new Date());if(!dep)return[];
+  Object.values(S.plans).forEach(p=>{const d=deptOf(p.dept);if(!d||(scope==='group'?d.id!==dep.id:scope==='plant'&&plantOf(d)!==plantOf(dep)))return;
+    (p.lines||[]).forEach(l=>{if(!validL(l))return;const x=normLine(l,p),k=d.id+'|'+x.sid;if(seen.has(k)||!(ds.has(p.date)||(x.at&&iso(new Date(x.at))===today)))return;seen.set(k,{key:k,dep:d,sid:x.sid,at:x.at,by:x.by})})});
   return[...seen.values()].sort((a,b)=>b.at-a.at);
 }
 let delArm='',delT=0; // the entry whose Delete was pressed once; survives a refresh of the list
 function renderSessions(){
-  const list=sessions();
+  const list=sessions(),mine=mySids();$('sessScope').value=S.scope;
   $('sessList').innerHTML=list.map(s=>{
-    const ls=sessionLines(s.sid),ds=[...new Set(ls.map(x=>x.d))].sort(),m=new Map();
-    ls.forEach(x=>{const k=x.l.mat+'|'+x.l.wc;if(!m.has(k))m.set(k,{mat:x.l.mat,wc:x.l.wc,pri:x.l.pri,q:{}});const q=m.get(k).q;q[x.d]=(q[x.d]||0)+(+x.l.qty)});
+    const ls=sessionLines(s.sid,s.dep),ds=[...new Set(ls.map(x=>x.d))].sort(),m=new Map();
+    ls.forEach(x=>{const k=x.l.mat+'|'+x.l.wc;if(!m.has(k))m.set(k,{mat:x.l.mat,wc:x.l.wc,pri:x.l.pri,q:{},no:[]});m.get(k).no.push(orderNo(x.l.wc,x.d,x.n));const q=m.get(k).q;q[x.d]=(q[x.d]||0)+(+x.l.qty)});
     const tot=ls.reduce((a,x)=>a+(+x.l.qty),0),range=ds.length>1?`${fmtD(ds[0])} to ${fmtD(ds.at(-1))}`:fmtD(ds[0]);
-    return`<details class="sess" data-sid="${esc(s.sid)}"${S.open.has(s.sid)?' open':''}><summary><b>${esc(fmtAt(s.at))}</b>${s.by?' · '+esc(s.by):''} · for ${esc(range)} · ${ls.length} order${ls.length===1?'':'s'} · ${tot.toLocaleString()} pcs${S.edit?.sid===s.sid?' · <b>being edited above</b>':''}</summary>
-      <div class="scroll"><table><thead><tr><th>Item</th><th>Description</th><th>Work centre</th><th>Priority</th>${ds.map(d=>`<th class="num">${DOW[parseD(d).getDay()]} ${d.slice(5).replace('-','/')}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>${[...m.values()].map(r=>`<tr><td><b>${esc(r.mat)}</b></td><td class="small">${esc(S.desc[r.mat]||'')}</td><td class="small">${esc(r.wc)}${S.wcName[r.wc]?' · '+esc(S.wcName[r.wc]):''}</td><td class="small">${esc(r.pri||'')}</td>${ds.map(d=>`<td class="num">${r.q[d]?r.q[d].toLocaleString():''}</td>`).join('')}<td class="num"><b>${Object.values(r.q).reduce((a,b)=>a+b,0).toLocaleString()}</b></td></tr>`).join('')}</tbody></table></div>
-      <div class="acts"><button data-act="edit">Edit</button><button data-act="csv">Download CSV</button><button data-act="del">${delArm===s.sid?'Press again to delete':'Delete'}</button></div></details>`}).join('')||'<p class="small muted" style="margin:0">Nothing saved for this group on these dates yet.</p>';
+    return`<details class="sess" data-key="${esc(s.key)}"${S.open.has(s.key)?' open':''}><summary><b>${esc(S.scope==='all'?deptLabel(s.dep):s.dep.name)}</b> · ${esc(fmtAt(s.at))} · ${s.by?esc(s.by):'no name'}${mine.has(s.sid)?' (this computer)':''} · for ${esc(range)} · ${ls.length} order${ls.length===1?'':'s'} · ${tot.toLocaleString()} pcs${S.edit?.sid===s.sid&&s.dep===curDept()?' · <b>being edited above</b>':''}</summary>
+      <div class="scroll"><table><thead><tr><th>Item</th><th>Description</th><th>Work centre</th><th>Priority</th><th>Order no</th>${ds.map(d=>`<th class="num">${DOW[parseD(d).getDay()]} ${d.slice(5).replace('-','/')}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>${[...m.values()].map(r=>`<tr><td><b>${esc(r.mat)}</b></td><td class="small">${esc(S.desc[r.mat]||'')}</td><td class="small">${esc(r.wc)}${S.wcName[r.wc]?' · '+esc(S.wcName[r.wc]):''}</td><td class="small">${esc(r.pri||'')}</td><td class="small" style="white-space:nowrap">${r.no.map(esc).join('<br>')}</td>${ds.map(d=>`<td class="num">${r.q[d]?r.q[d].toLocaleString():''}</td>`).join('')}<td class="num"><b>${Object.values(r.q).reduce((a,b)=>a+b,0).toLocaleString()}</b></td></tr>`).join('')}</tbody></table></div>
+      <div class="acts"><button data-act="edit">Edit</button><button data-act="csv">Download CSV</button><button data-act="del">${delArm===s.key?'Press again to delete':'Delete'}</button></div></details>`}).join('')||'<p class="small muted" style="margin:0">Nothing saved here for these dates yet.</p>';
 }
-$('sessList').addEventListener('toggle',e=>{const s=e.target.dataset?.sid;if(s)e.target.open?S.open.add(s):S.open.delete(s)},true);
-function editEntry(sid){
-  const ls=sessionLines(sid);if(!ls.length||!guard())return;
+$('sessScope').onchange=e=>{S.scope=e.target.value;ls.set('scope',S.scope);renderSessions()};
+$('sessList').addEventListener('toggle',e=>{const s=e.target.dataset?.key;if(s)e.target.open?S.open.add(s):S.open.delete(s)},true);
+const setDept=()=>{ls.set('dept',S.dept);renderDeptSelect();ls.set('plant',S.plant)};
+function editEntry(sid,dep){
+  const ls=sessionLines(sid,dep);if(!ls.length||!guard())return;
+  if(dep.id!==S.dept){S.dept=dep.id;setDept()}
   const ds=ls.map(x=>x.d).sort(),span=Math.round((parseD(ds.at(-1))-parseD(ds[0]))/864e5)+1;
   if(!(ds[0]>=S.date&&ds.at(-1)<=days().at(-1))){S.date=ds[0];$('date').value=S.date;if(span>S.ndays){S.ndays=span<=7?7:span<=14?14:31;$('ndays').value=String(S.ndays)}}
   const rows=[];ls.forEach(x=>{const l=x.l;let r=rows.find(r=>r.mat===l.mat&&r.wc===l.wc&&r.q[x.d]==null);
@@ -347,13 +360,13 @@ function editEntry(sid){
   $('mxWrap').closest('.panel').scrollIntoView({behavior:'smooth',block:'start'});
 }
 $('sessList').addEventListener('click',async e=>{
-  const b=e.target.closest('[data-act]');if(!b)return;const sid=b.closest('[data-sid]').dataset.sid,act=b.dataset.act;
-  if(act==='csv')return pickEntry(sid);
-  if(act==='edit')return editEntry(sid);
-  if(delArm!==sid){delArm=sid;clearTimeout(delT);delT=setTimeout(()=>{delArm='';renderSessions()},5000);b.textContent='Press again to delete';return}
+  const b=e.target.closest('[data-act]');if(!b)return;const key=b.closest('[data-key]').dataset.key,cut=key.indexOf('|'),dep=deptOf(key.slice(0,cut)),sid=key.slice(cut+1),act=b.dataset.act;if(!dep)return;
+  if(act==='csv')return pickEntry(sid,dep);
+  if(act==='edit')return editEntry(sid,dep);
+  if(delArm!==key){delArm=key;clearTimeout(delT);delT=setTimeout(()=>{delArm='';renderSessions()},5000);b.textContent='Press again to delete';return}
   delArm='';clearTimeout(delT);b.textContent='Deleting…';
-  b.disabled=true;const dates=[...new Set(sessionLines(sid).map(x=>x.d))];
-  if(await writeEntry(curDept(),{sid,at:0,by:''},dates,()=>[])){S.open.delete(sid);if(S.edit?.sid===sid)loadPlan();else{renderSessions();renderStatus()}toast('Entry deleted')}else renderSessions();
+  b.disabled=true;const dates=[...new Set(sessionLines(sid,dep).map(x=>x.d))];
+  if(await writeEntry(dep,{sid,at:0,by:''},dates,()=>[])){S.open.delete(key);if(S.edit?.sid===sid&&dep===curDept())loadPlan();else{renderSessions();renderStatus()}toast('Entry deleted')}else renderSessions();
 });
 let armed=0;
 function guard(){if(!S.dirty)return true;if(Date.now()-armed<5000){armed=0;return true}armed=Date.now();toast('Unsaved changes. Save, or repeat within 5 s to discard them.');return false}
@@ -372,7 +385,7 @@ $('sugBtn').onclick=async()=>{
   const dep=curDept();if(!dep)return;$('sugPanel').hidden=false;$('sugT').innerHTML='';
   const bom=await ensureBom(),ws=new Set(dep.wcs||[]),ds=days(),need={},from={};let nsrc=0;
   const routedHere=c=>Object.keys(S.rout[c]||{}).some(w=>ws.has(w))||(dep.wcs||[]).some(w=>S.ov[w]?.[c]||S.extra[w]?.[c]);
-  ds.forEach(d=>Object.values(S.plans).filter(p=>p.date===d&&p.dept!==dep.id).forEach(p=>{nsrc++;
+  ds.forEach(d=>Object.values(S.plans).filter(p=>p.date===d&&p.dept!==dep.id&&p.lines?.length).forEach(p=>{nsrc++;
     const walk=(item,qty,root,depth)=>{if(depth>12)return;for(const [c,q] of bom[item]||[]){const r=qty*q;
       if(routedHere(c)){need[c]=need[c]||{};need[c][d]=(need[c][d]||0)+r;(from[c]=from[c]||new Set()).add(root)}
       if(bom[c])walk(c,r,root,depth+1)}};
@@ -427,7 +440,7 @@ function buildExport(){
   if(f&&t&&f<=t)for(let d=f;d<=t&&days.length<62;d=addD(d,1))days.push(d);
   const deps=S.depts.filter(d=>exDepts().includes(d.id));
   $('cov').innerHTML=`<tr><th style="text-align:start">Group</th>${days.map(d=>`<th>${DOW[parseD(d).getDay()].slice(0,2)}<br>${d.slice(8)}</th>`).join('')}</tr>`+
-    deps.map(dp=>`<tr><th style="text-align:start;white-space:normal">${esc(deptLabel(dp))}</th>${days.map(d=>{const p=S.plans[pid(d,dp.id)];return p?`<td class="y">${(p.lines||[]).length}</td>`:'<td class="muted">·</td>'}).join('')}</tr>`).join('');
+    deps.map(dp=>`<tr><th style="text-align:start;white-space:normal">${esc(deptLabel(dp))}</th>${days.map(d=>{const p=S.plans[pid(d,dp.id)];return p?.lines?.length?`<td class="y">${p.lines.length}</td>`:'<td class="muted">·</td>'}).join('')}</tr>`).join('');
   const rows=exportRows();
   pickList($('prev'),rows,exLineOff,sel=>{
     S.exRows=sel;const nr=sel.filter(r=>!mpc(r[1],r[2])).length,cp=sel.filter(r=>schedule(r[4],r[1],r[2],+r[3]).cap).length;
@@ -475,15 +488,16 @@ function parseFb(t){t=t.trim();const m=t.match(/\{[\s\S]*\}/);if(!m)return null;
 $('fbSave').onclick=()=>{const c=parseFb($('fbCfg').value);if(!c?.projectId||!c?.apiKey)return toast('That does not look like a Firebase config (needs apiKey and projectId)');ls.set('fbcfg',c);location.reload()};
 $('fbClear').onclick=()=>{localStorage.removeItem('ipo.fbcfg');location.reload()};
 // Copies this browser's old plans to Firebase. Plans saved under a department that no longer exists go to the group owning each work centre.
-// Anything already saved in Firebase is left as it is.
+// Each becomes its own entry with new order numbers. Anything already in Firebase is left as it is.
 $('fbPush').onclick=async()=>{
-  const L=c=>ls.get('db.'+c,{}),out={config:{},overrides:L('overrides'),plans:{}},have={config:{},overrides:S.ov,plans:S.plans};let lost=0,n=0,skip=0;
-  const home=(dept,wc)=>deptOf(dept)?dept:wcDepts(wc)[0]?.id;
+  const L=c=>ls.get('db.'+c,{}),out={config:{},overrides:L('overrides')},have={config:{},overrides:S.ov},ents=new Map();let lost=0,n=0,skip=0;
   for(const [id,d] of Object.entries(L('config')))if(id==='main'||id==='machines')out.config[id]=d;
   if(S.machines)have.config.machines=1;if(S.cfgSaved)have.config.main=1;
-  for(const p of Object.values(L('plans')))for(const l of p.lines||[]){const dep=home(p.dept,l.wc);if(!dep){lost++;continue}const k=pid(p.date,dep);(out.plans[k]=out.plans[k]||{date:p.date,dept:dep,lines:[],savedAt:p.savedAt||Date.now(),savedBy:p.savedBy||''}).lines.push(normLine(l,p))}
   for(const [c,m] of Object.entries(out))for(const [id,d] of Object.entries(m)){if(have[c][id]){skip++;continue}if(!await put(c,id,d))return;n++}
-  toast((n?`${n} records copied to Firebase`:'Nothing new to copy')+(skip?`, ${skip} already there and left unchanged`:'')+(lost?`, ${lost} lines skipped: work centre not in any group`:''));
+  for(const p of Object.values(L('plans')))for(const l0 of p.lines||[]){const l=normLine(l0,p),dep=deptOf(p.dept)||wcDepts(l.wc)[0];if(!dep){lost++;continue}
+    const k=dep.id+'|'+l.sid;if(!ents.has(k))ents.set(k,{dep,ent:{sid:l.sid,at:l.at,by:l.by},on:{}});const o=ents.get(k).on;(o[p.date]=o[p.date]||[]).push({...l,n:0})}
+  for(const {dep,ent,on} of ents.values()){if(sessionLines(ent.sid,dep).length){skip++;continue}if(!await writeEntry(dep,ent,Object.keys(on),d=>on[d]))return;n++}
+  toast((n?`${n} saved items copied to Firebase`:'Nothing new to copy')+(skip?`, ${skip} already there`:'')+(lost?`, ${lost} lines skipped: work centre not in any group`:''));
 };
 let deptDraft=[];
 function renderDeptTable(src){deptDraft=src.map(d=>({...d,wcs:[...(d.wcs||[])]}));
@@ -518,14 +532,15 @@ $('rSave').onclick=async()=>{const w=$('rWc').value;if(!w)return;if(await put('o
 function parseCsv(t){const out=[];let row=[],f='',q=false;for(let i=0;i<t.length;i++){const c=t[i];if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++}else q=false}else f+=c}else if(c==='"')q=true;else if(c===','){row.push(f);f=''}else if(c==='\n'){row.push(f.replace(/\r$/,''));out.push(row);row=[];f=''}else f+=c}if(f||row.length){row.push(f);out.push(row)}return out.filter(r=>r.some(x=>x.trim()))}
 $('ordFile').onchange=async e=>{
   const file=e.target.files[0];if(!file)return;const rows=parseCsv(await file.text()),h=(rows.shift()||[]).map(x=>x.trim().toLowerCase());
-  const ix=n=>h.indexOf(n.toLowerCase()),I={wc:ix('Work Center'),m:ix('Material'),q:ix('Planned Quantity'),sd:ix('Planned Start'),p:ix('Priority'),f:ix('Material Family'),v:ix('Version'),t:ix('Type')};
+  const ix=n=>h.indexOf(n.toLowerCase()),I={wc:ix('Work Center'),m:ix('Material'),q:ix('Planned Quantity'),sd:ix('Planned Start'),p:ix('Priority'),f:ix('Material Family'),v:ix('Version'),t:ix('Type'),no:ix('Production Order No')};
   if([I.wc,I.m,I.q,I.sd].some(x=>x<0)){$('ordMsg').textContent='The file needs Work Center, Material, Planned Quantity and Planned Start columns.';return}
   const plans={},unknown=new Set();
   rows.forEach(r=>{const wc=(r[I.wc]||'').trim().toUpperCase(),m=(r[I.m]||'').trim(),q=+r[I.q],sd=(r[I.sd]||'').trim();if(!wc||!m||!(q>0)||!/^\d{4}-\d\d-\d\d$/.test(sd))return;
     const dep=wcDepts(wc)[0];if(!dep){unknown.add(wc);return}
-    const k=pid(sd,dep.id);(plans[k]=plans[k]||{date:sd,dept:dep.id,lines:[]}).lines.push({wc,mat:m,qty:q,pri:(I.p>=0&&r[I.p])||'Critical',fam:(I.f>=0&&r[I.f])||'N/A',ver:(I.v>=0&&r[I.v])||'VL01',type:(I.t>=0&&r[I.t])||''})});
+    const k=pid(sd,dep.id);(plans[k]=plans[k]||{date:sd,dept:dep.id,lines:[]}).lines.push({wc,nwc:wc,n:+((I.no>=0&&(r[I.no]||'').startsWith(`${wc}-${yymmdd(sd)}-`)&&r[I.no].match(/-(\d+)\s*$/)?.[1])||0),mat:m,qty:q,pri:(I.p>=0&&r[I.p])||'Critical',fam:(I.f>=0&&r[I.f])||'N/A',ver:(I.v>=0&&r[I.v])||'VL01',type:(I.t>=0&&r[I.t])||''})});
   let n=0;const at=Date.now(),who=$('who').value.trim().slice(0,60)||'CSV import';
-  for(const [k,p] of Object.entries(plans)){if(!await put('plans',k,{...p,savedAt:at,savedBy:who}))break;n++}
+  const ent={sid:'s'+at.toString(36)+'imp',at,by:who};
+  for(const p of Object.values(plans)){if(!await writeEntry(deptOf(p.dept),ent,[p.date],()=>p.lines,true))break;n++}
   $('ordMsg').textContent=`Saved ${n} group-day plans.`+(unknown.size?` Work centres not in any group (skipped): ${[...unknown].join(', ')}.`:'');
   e.target.value='';
 };
@@ -559,10 +574,10 @@ addEventListener('beforeunload',e=>{if(S.dirty){e.preventDefault();e.returnValue
   $('conn').className=store.kind==='firebase'?'':'local';
   $('localBanner').hidden=store.kind==='firebase';
   const err=e=>{toast('Firebase: '+(e.message||e)+'. Check Firestore rules.');$('conn').textContent='Firebase error'};
-  store.watch('config',m=>{S.cfgSaved=!!m.main;if(m.main)S.cfg={...S.cfg,...m.main};S.machines=m.machines?.map||null;S.mach=machineMap();if(!$('vSetup').hidden)renderMachines();renderAll()},err);
+  store.watch('config',m=>{S.seq={};for(const k in m)if(k.startsWith('seq_'))S.seq[k.slice(4)]=m[k].last||{};S.cfgSaved=!!m.main;if(m.main)S.cfg={...S.cfg,...m.main};S.machines=m.machines?.map||null;S.mach=machineMap();if(!$('vSetup').hidden)renderMachines();renderAll()},err);
   store.watch('depts',m=>{const l=Object.entries(m).map(([id,d])=>({id,...d})).sort((a,b)=>(a.order??0)-(b.order??0));deptsFromStore=l.length>0;S.depts=l.length?l:defaultDepts();renderAll()},err);
   store.watch('overrides',m=>{const o={};for(const [w,d] of Object.entries(m))o[w]=d.items||{};S.ov=o;S.dirty?softRefresh():renderAll()},err);
-  store.watch('plans',m=>{S.plans=m;renderSessions();renderStatus();if(!$('vExport').hidden)buildExport()},err);
+  store.watch('plans',m=>{S.plans=m;S.loaded=true;renderSessions();renderStatus();if(!$('vExport').hidden)buildExport()},err);
   const v=location.hash.slice(1);if(['export','setup'].includes(v))show(v);
 })();
 }

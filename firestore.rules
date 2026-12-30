@@ -4,7 +4,10 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     match /{coll}/{id} {
-      allow read, write: if coll in ['ipo_config', 'ipo_depts', 'ipo_overrides', 'ipo_plans', 'ipo_rowsets'];
+      allow read: if coll in ['ipo_config', 'ipo_depts', 'ipo_overrides', 'ipo_plans', 'ipo_rowsets'];
+      allow write: if coll in ['ipo_config', 'ipo_depts', 'ipo_overrides'];
+      // plans need v: 2, so pages opened before 29 Dec 2026 cannot overwrite other people's entries; plans are emptied, never deleted
+      allow create, update: if coll == 'ipo_plans' && request.resource.data.v == 2;
     }
   }
 }

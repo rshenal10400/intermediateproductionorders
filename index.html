@@ -128,7 +128,8 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 
   <section class="panel" id="sessPanel">
     <h2>Saved entries</h2>
-    <p class="small muted" style="margin:0 0 8px">Each save is kept as its own entry for this group. Open one to see it, edit it, download it or delete it.</p>
+    <p class="small muted" style="margin:0 0 8px">Everyone's saved entries for the dates shown, plus anything saved today. Open one to see its order numbers, edit it, download it or delete it.</p>
+    <label class="f" style="margin-bottom:10px;max-width:260px">Show<select id="sessScope"><option value="group">This group only</option><option value="plant">All groups in this plant</option><option value="all">All plants</option></select></label>
     <div id="sessList"></div>
   </section>
 
@@ -253,6 +254,6 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 <div id="toast" role="status"></div>
 <footer class="wrap small muted" style="padding:20px 16px 40px">Master data: routing, BOM and work-centre master files in <code>data/</code>. No accounts needed.</footer>
 
-<script src="app.js?v=16"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>
