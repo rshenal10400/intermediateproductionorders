@@ -101,12 +101,14 @@ function orderRows(ds,items){
     return[orderNo(l.wc,ds,n),l.wc,l.mat,String(+l.qty),ds,S.cfg.shiftStart,s.end,s.endT,l.pri||'Critical',l.fam||'N/A',l.ver||'VL01',l.type||'']});
 }
 // new numbers for the lines being entered: keep the old number when the line had one on the same work centre, else the next free one
+// Control Tower (matpln) numbers its orders the same way from 001, so this app starts at 501 to keep the two files apart.
+const FIRST_NO=501;
 // `last` = highest number ever given per work centre on that date (all groups, deleted orders included), so a number is never used twice
 function assignNumbers(others,lines,last={}){
   const used={},max={...last};const take=(w,n)=>{(used[w]=used[w]||new Set()).add(n);max[w]=Math.max(max[w]||0,n)};
   others.forEach(x=>take(x.l.wc,x.n));
   const out=lines.map(l=>{if(l.n>0&&l.nwc===l.wc&&!used[l.wc]?.has(l.n)){take(l.wc,l.n);return l.n}return 0});
-  return out.map((n,i)=>{if(n)return n;const w=lines[i].wc;n=(max[w]||0)+1;take(w,n);return n});
+  return out.map((n,i)=>{if(n)return n;const w=lines[i].wc;n=Math.max(max[w]||0,FIRST_NO-1)+1;take(w,n);return n});
 }
 
 // ================= departments =================
