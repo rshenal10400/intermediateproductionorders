@@ -289,12 +289,13 @@ async function writeEntry(dep,ent,dates,linesOn,replaceAll=false){
   return true;
 }
 const mySids=()=>new Set(ls.get('mine',[]));
-// Every save asks for the name in a pop-up, filled in with the one this browser remembers. Returns '' if cancelled.
+// Every save needs a name. A pop-up asks for it only when this browser has none saved. Returns '' if cancelled.
 function needName(){
-  const have=$('who').value.trim().slice(0,60)||ls.get('who','');
-  return new Promise(done=>{const d=$('nameDlg'),i=$('nameIn');let name='';i.value=have;$('nameErr').textContent='';
+  const have=$('who').value.trim().slice(0,60)||String(ls.get('who','')||'').trim();
+  if(have){$('who').value=have;return Promise.resolve(have)}
+  return new Promise(done=>{const d=$('nameDlg'),i=$('nameIn');let name='';i.value='';$('nameErr').textContent='';
     $('nameForm').onsubmit=e=>{e.preventDefault();const v=i.value.trim().slice(0,60);if(!v){$('nameErr').textContent='Type your name to save.';i.focus();return}name=v;$('who').value=v;ls.set('who',v);d.close()};
-    $('nameX').onclick=()=>d.close();d.onclose=()=>{if(!name)toast('Not saved');done(name)};d.showModal();i.focus();i.select()});
+    $('nameX').onclick=()=>d.close();d.onclose=()=>{if(!name)toast('Not saved: a name is needed');done(name)};d.showModal();i.focus()});
 }
 let saving=false;
 async function savePlan(){ // returns the saved entry's id

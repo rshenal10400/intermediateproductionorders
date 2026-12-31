@@ -255,7 +255,7 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 <dialog id="nameDlg" aria-labelledby="nameTitle">
   <form id="nameForm" novalidate>
     <h2 id="nameTitle">Your name</h2>
-    <p class="small muted" style="margin:0 0 10px">Check your name and press Save, so others can see whose orders these are. This browser remembers it for next time.</p>
+    <p class="small muted" style="margin:0 0 10px">Enter your name to save, so others can see whose orders these are. This browser remembers it, so you are only asked once.</p>
     <input id="nameIn" maxlength="60" autocomplete="name" aria-label="Your name" style="width:100%">
     <p id="nameErr" class="small nr" role="alert" style="min-height:1.3em;margin:6px 0"></p>
     <div class="acts"><button type="submit" class="pri">Save</button><button type="button" id="nameX">Cancel</button></div>
@@ -264,6 +264,6 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 <div id="toast" role="status"></div>
 <footer class="wrap small muted" style="padding:20px 16px 40px">Master data: routing, BOM and work-centre master files in <code>data/</code>. No accounts needed.</footer>
 
-<script src="app.js?v=20"></script>
+<script src="app.js?v=21"></script>
 </body>
 </html>
