@@ -101,8 +101,8 @@ function orderRows(ds,items){
     return[orderNo(l.wc,ds,n),l.wc,l.mat,String(+l.qty),ds,S.cfg.shiftStart,s.end,s.endT,l.pri||'Critical',l.fam||'N/A',l.ver||'VL01',l.type||'']});
 }
 // new numbers for the lines being entered: keep the old number when the line had one on the same work centre, else the next free one
-// Control Tower (matpln) numbers its orders the same way from 001, so this app starts at 501 to keep the two files apart.
-const FIRST_NO=501;
+// Control Tower (matpln) numbers its orders the same way from 001, so this app starts at 100 to keep the two files apart.
+const FIRST_NO=100;
 // `last` = highest number ever given per work centre on that date (all groups, deleted orders included), so a number is never used twice
 function assignNumbers(others,lines,last={}){
   const used={},max={...last};const take=(w,n)=>{(used[w]=used[w]||new Set()).add(n);max[w]=Math.max(max[w]||0,n)};
@@ -289,12 +289,12 @@ async function writeEntry(dep,ent,dates,linesOn,replaceAll=false){
   return true;
 }
 const mySids=()=>new Set(ls.get('mine',[]));
-// Every save needs a name. If the box at the top is blank, a pop-up asks for it and the save carries on. Returns '' if cancelled.
+// Every save asks for the name in a pop-up, filled in with the one this browser remembers. Returns '' if cancelled.
 function needName(){
-  const have=$('who').value.trim().slice(0,60);if(have)return Promise.resolve(have);
-  return new Promise(done=>{const d=$('nameDlg'),i=$('nameIn');let name='';i.value='';$('nameErr').textContent='';
+  const have=$('who').value.trim().slice(0,60)||ls.get('who','');
+  return new Promise(done=>{const d=$('nameDlg'),i=$('nameIn');let name='';i.value=have;$('nameErr').textContent='';
     $('nameForm').onsubmit=e=>{e.preventDefault();const v=i.value.trim().slice(0,60);if(!v){$('nameErr').textContent='Type your name to save.';i.focus();return}name=v;$('who').value=v;ls.set('who',v);d.close()};
-    $('nameX').onclick=()=>d.close();d.onclose=()=>{if(!name)toast('Not saved: a name is needed');done(name)};d.showModal();i.focus()});
+    $('nameX').onclick=()=>d.close();d.onclose=()=>{if(!name)toast('Not saved');done(name)};d.showModal();i.focus();i.select()});
 }
 let saving=false;
 async function savePlan(){ // returns the saved entry's id
