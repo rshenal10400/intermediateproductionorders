@@ -14,7 +14,7 @@ const ls={get(k,d){try{const v=localStorage.getItem('ipo.'+k);return v==null?d:J
 function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',3500)}
 
 // ================= storage: Firebase Firestore, or this browser =================
-const DATA_V=12; // raise this when a file in data/ changes, so browsers do not use a cached copy
+const DATA_V=13; // raise this when a file in data/ changes, so browsers do not use a cached copy
 const COLLS=['config','depts','overrides','plans'];
 function localStore(){
   const subs={};
